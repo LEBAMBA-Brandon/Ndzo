@@ -9,7 +9,7 @@ permissions:
   packages: write
 
 env:
-  IMAGE: ghcr.io/TON_COMPTE_GITHUB_EN_MINUSCULES/ndzo-api
+  IMAGE: ghcr.io/lebamba-brandon/ndzo-api
 
 jobs:
   build-and-push:
