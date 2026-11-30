@@ -12,7 +12,9 @@ class Pipeline:
         self.translator = translator
         self.tts = tts
 
-    async def process(self, pcm: bytes, src: str, dst: str) -> AsyncIterator[dict[str, Any] | bytes]:
+    async def process(
+        self, pcm: bytes, src: str, dst: str
+    ) -> AsyncIterator[dict[str, Any] | bytes]:
         text = await self.asr.transcribe(pcm, src)
         yield transcript_message(text, final=True)
         translated = await self.translator.translate(text, src, dst)
