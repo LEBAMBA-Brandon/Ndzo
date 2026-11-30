@@ -1,0 +1,12 @@
+fastapi
+uvicorn[standard]
+pydantic-settings
+
+[dev]
+pytest
+pytest-cov
+httpx
+ruff
+mypy
+bandit
+pip-audit
