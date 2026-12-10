@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:ndzo/data/mic_streamer.dart';
 import 'package:ndzo/data/ws_client.dart';
 import 'package:ndzo/domain/models.dart';
 
@@ -8,6 +9,12 @@ final wsClientProvider = Provider<WsClient>((ref) {
   final client = WsClient();
   ref.onDispose(client.close);
   return client;
+});
+
+final micStreamerProvider = Provider<MicStreamer>((ref) {
+  final mic = MicStreamer();
+  ref.onDispose(mic.dispose);
+  return mic;
 });
 
 class CaptionsNotifier extends Notifier<Captions> {
@@ -45,8 +52,18 @@ class SessionNotifier extends Notifier<SessionState> {
         onAudio: (_) {}, // lecture audio : étape suivante
         onClosed: _onClosed,
       );
+      final micOk = await ref.read(micStreamerProvider).start(client.sendAudio);
+      if (!micOk) {
+        await client.close();
+        state = const SessionState(
+          status: SessionStatus.error,
+          error: 'Accès au micro refusé',
+        );
+        return;
+      }
       state = const SessionState(status: SessionStatus.live);
     } catch (e) {
+      await ref.read(micStreamerProvider).stop();
       state = SessionState(status: SessionStatus.error, error: '$e');
     }
   }
@@ -67,6 +84,7 @@ class SessionNotifier extends Notifier<SessionState> {
   }
 
   void _onClosed(Object? error) {
+    ref.read(micStreamerProvider).stop();
     if (state.status != SessionStatus.live) return;
     state = error == null
         ? const SessionState()
@@ -76,6 +94,7 @@ class SessionNotifier extends Notifier<SessionState> {
   void sendTestChunk() => ref.read(wsClientProvider).sendAudio(Uint8List(3200));
 
   Future<void> stop() async {
+    await ref.read(micStreamerProvider).stop();
     await ref.read(wsClientProvider).close();
     state = const SessionState();
   }
