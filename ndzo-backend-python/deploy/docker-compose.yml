@@ -4,6 +4,9 @@ services:
     env_file: .env
     expose:
       - "8000"
+    volumes:
+      # Modèles Whisper (téléchargés au 1er démarrage) et Opus-MT converti.
+      - ./models:/models
     restart: unless-stopped
 
   caddy:

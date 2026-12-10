@@ -1,0 +1,44 @@
+name: capture-ci
+on:
+  push:
+    paths: ["ndzo-capture/**", ".github/workflows/capture-ci-ndzo.yml"]
+  pull_request:
+    paths: ["ndzo-capture/**", ".github/workflows/capture-ci-ndzo.yml"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ndzo-capture
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ndzo-capture/pyproject.toml
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy ndzo_capture
+      - run: pytest
+
+  # Exécutable Windows pour le PC de la salle : rien à installer le jour J.
+  build-windows:
+    needs: test
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: ndzo-capture
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install . pyinstaller
+      - run: pyinstaller --onefile --name ndzo-capture --collect-data sounddevice ndzo_capture/main.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ndzo-capture-windows
+          path: ndzo-capture/dist/ndzo-capture.exe

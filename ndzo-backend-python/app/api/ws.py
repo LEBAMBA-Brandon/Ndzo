@@ -43,6 +43,10 @@ async def _read_start(ws: WebSocket) -> StartMessage | None:
         await ws.send_json(error_message("invalid_token"))
         await ws.close(code=1008)
         return None
+    if not pipeline.supports(hello.src_lang, hello.dst_lang):
+        await ws.send_json(error_message("unsupported_language"))
+        await ws.close(code=1008)
+        return None
     return hello
 
 
@@ -54,8 +58,17 @@ def _is_stop(text: str) -> bool:
     return isinstance(data, dict) and data.get("type") == "stop"
 
 
+async def _send_results(ws: WebSocket, segment: bytes, hello: StartMessage) -> None:
+    async for out in pipeline.process(segment, hello.src_lang, hello.dst_lang):
+        if isinstance(out, bytes):
+            await ws.send_bytes(out)
+        else:
+            await ws.send_json(out)
+
+
 async def _run_session(ws: WebSocket, hello: StartMessage) -> None:
     started = time.monotonic()
+    segmenter = pipeline.new_segmenter()
     while True:
         remaining = settings.max_session_seconds - (time.monotonic() - started)
         if remaining <= 0:
@@ -75,11 +88,14 @@ async def _run_session(ws: WebSocket, hello: StartMessage) -> None:
             if len(data) > settings.max_chunk_bytes:
                 await ws.close(code=1009)
                 return
-            async for out in pipeline.process(data, hello.src_lang, hello.dst_lang):
-                if isinstance(out, bytes):
-                    await ws.send_bytes(out)
-                else:
-                    await ws.send_json(out)
+            # L'audio arrive par petits morceaux : on ne transcrit que des
+            # phrases complètes, rendues par le Segmenter aux pauses.
+            for segment in segmenter.feed(data):
+                await _send_results(ws, segment, hello)
         elif msg.get("text") and _is_stop(msg["text"]):
+            # Dernière phrase en cours : la traiter avant de fermer.
+            last = segmenter.flush()
+            if last is not None:
+                await _send_results(ws, last, hello)
             await ws.close(code=1000)
             return

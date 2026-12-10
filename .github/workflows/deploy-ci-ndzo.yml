@@ -2,7 +2,7 @@ name: deploy
 on:
   push:
     branches: [main]
-    paths: ["ndzo-backend-python/**", ".github/workflows/deploy.yml"]
+    paths: ["ndzo-backend-python/**", ".github/workflows/deploy-ci-ndzo.yml"]
 
 permissions:
   contents: read
@@ -23,7 +23,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@v6
         with:
-          context: backend
+          context: ndzo-backend-python
           push: true
           tags: ${{ env.IMAGE }}:latest
 
@@ -37,7 +37,7 @@ jobs:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SERVER_SSH_KEY }}
-          source: "backend/deploy/docker-compose.yml,backend/deploy/Caddyfile"
+          source: "ndzo-backend-python/deploy/docker-compose.yml,ndzo-backend-python/deploy/Caddyfile"
           target: "~/ndzo"
           strip_components: 2
       - uses: appleboy/ssh-action@v1.0.3
@@ -47,5 +47,9 @@ jobs:
           key: ${{ secrets.SERVER_SSH_KEY }}
           script: |
             cd ~/ndzo
+            # Le conteneur tourne en utilisateur ndzo (uid 1000) : il doit
+            # pouvoir écrire les modèles téléchargés.
+            mkdir -p models
+            chown 1000:1000 models 2>/dev/null || true
             docker compose pull
             docker compose up -d
