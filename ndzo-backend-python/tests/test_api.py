@@ -89,3 +89,15 @@ def test_ws_rejects_big_chunk() -> None:
             ws.send_json(_start(_token()))
             ws.send_bytes(b"\x00" * (settings.max_chunk_bytes + 1))
             ws.receive_bytes()
+
+
+def test_token_is_signed_with_app_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    token, ttl = create_token()
+    assert ttl == settings.token_ttl_seconds
+    # Un autre secret doit invalider le jeton : la clé n'est pas codée en dur.
+    monkeypatch.setattr(settings, "app_secret", "un-autre-secret")
+    assert not verify_token(token)
+
+
+def test_token_rejects_non_ascii() -> None:
+    assert not verify_token("é.é")
