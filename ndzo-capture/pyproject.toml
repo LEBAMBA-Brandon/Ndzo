@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ndzo-capture"
+version = "0.1.0"
+description = "Envoie le son de la console de la salle au serveur Ndzo"
+requires-python = ">=3.11"
+dependencies = ["numpy", "sounddevice", "websockets>=13"]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff", "mypy"]
+
+[project.scripts]
+ndzo-capture = "ndzo_capture.main:run"
+
+[tool.setuptools.packages.find]
+include = ["ndzo_capture*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B"]
+
+[tool.mypy]
+ignore_missing_imports = true
