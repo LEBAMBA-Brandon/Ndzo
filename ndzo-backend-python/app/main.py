@@ -3,8 +3,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 
-from app.api import health, session, ws
+from app.api import broadcast, health, session, ws
 
 log = logging.getLogger(__name__)
 
@@ -26,3 +27,5 @@ app = FastAPI(title="Ndzo API", docs_url=None, redoc_url=None, lifespan=lifespan
 app.include_router(health.router)
 app.include_router(session.router)
 app.include_router(ws.router)
+app.include_router(broadcast.router)
+app.mount("/static", StaticFiles(directory=broadcast.STATIC_DIR), name="static")

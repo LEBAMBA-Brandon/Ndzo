@@ -11,6 +11,7 @@ dependencies = [
     "uvicorn[standard]",
     "pydantic-settings",
     "httpx",
+    "qrcode",
 ]
 
 [project.optional-dependencies]
@@ -20,6 +21,9 @@ dev = ["pytest", "pytest-cov", "ruff", "mypy", "bandit", "pip-audit"]
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+[tool.setuptools.package-data]
+app = ["web/static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

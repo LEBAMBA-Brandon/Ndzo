@@ -1,0 +1,286 @@
+"""Diffusion pour l'événement.
+
+- /ws/source           : le PC de la salle envoie l'audio (clé SOURCE_KEY)
+- /ws/listen/{salle}   : chaque téléphone reçoit les sous-titres (sans compte)
+- /live/{salle}        : page web des sous-titres (?mode=ecran pour le projecteur)
+- /live/{salle}/affiche, /qr.svg, /status : affiche QR, QR code, état pour la régie
+"""
+
+import asyncio
+import hmac
+import json
+import logging
+import time
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, RedirectResponse, Response
+from pydantic import BaseModel, Field, ValidationError
+
+from app.api.ws import pipeline
+from app.broadcast.hub import CLOSE, Hub, Listener, Room
+from app.config import settings
+from app.schemas.messages import PROTOCOL_VERSION, error_message
+
+log = logging.getLogger(__name__)
+router = APIRouter()
+
+STATIC_DIR = Path(__file__).resolve().parent.parent / "web" / "static"
+
+# Sécurité de la page : aucun script ou style externe, connexions vers ce
+# serveur uniquement.
+PAGE_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data:; "
+        "style-src 'self'; script-src 'self'; frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+hub = Hub(
+    names=settings.room_names,
+    src_lang=settings.broadcast_src_lang,
+    dst_lang=settings.broadcast_dst_lang,
+    history_size=settings.caption_history,
+    queue_size=settings.listener_queue_size,
+    max_listeners=settings.max_listeners,
+)
+
+
+class SourceStart(BaseModel):
+    v: int = PROTOCOL_VERSION
+    type: str = Field(pattern="^start$")
+    key: str = Field(max_length=200)
+    room: str = Field(max_length=32)
+
+
+# --- Source : le PC de capture ---------------------------------------------
+
+
+def _key_is_valid(key: str) -> bool:
+    expected = settings.source_key.get_secret_value() if settings.source_key else ""
+    # compare_digest : temps constant, ne révèle pas la clé caractère par caractère.
+    return bool(expected) and hmac.compare_digest(key.encode(), expected.encode())
+
+
+async def _read_source_start(ws: WebSocket) -> Room | None:
+    try:
+        raw = await asyncio.wait_for(ws.receive_json(), timeout=5)
+        start = SourceStart.model_validate(raw)
+    except (TimeoutError, ValueError, ValidationError, KeyError):
+        await ws.close(code=1008)
+        return None
+    room = hub.get(start.room)
+    code = None
+    if not _key_is_valid(start.key):
+        code = "invalid_key"
+    elif room is None:
+        code = "unknown_room"
+    elif not pipeline.supports(room.src_lang, room.dst_lang):
+        code = "unsupported_language"
+    if code is not None or room is None:
+        await ws.send_json(error_message(code or "unknown_room"))
+        await ws.close(code=1008)
+        return None
+    return room
+
+
+async def _safe_send(ws: WebSocket, text: str) -> None:
+    """La source peut être partie pendant un calcul : on publie quand même
+    aux auditeurs, sans planter sur l'envoi de la copie à la régie."""
+    try:
+        await ws.send_text(text)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+
+
+async def _process_segments(ws: WebSocket, room: Room, queue: asyncio.Queue[bytes | None]) -> None:
+    while (segment := await queue.get()) is not None:
+        started = time.monotonic()
+        caption_id: int | None = None
+        src_text = ""
+        async for out in pipeline.process(segment, room.src_lang, room.dst_lang):
+            if isinstance(out, bytes):
+                continue  # pas de voix en diffusion : sous-titres seulement
+            if out["type"] == "transcript":
+                caption_id = room.new_caption_id()
+                src_text = out["text"]
+                await _safe_send(ws, room.publish_caption(caption_id, src_text, None))
+            elif out["type"] == "translation" and caption_id is not None:
+                latency = int((time.monotonic() - started) * 1000)
+                message = room.publish_caption(caption_id, src_text, out["text"], latency)
+                await _safe_send(ws, message)
+            elif out["type"] == "error":
+                log.warning("Salle %s : erreur moteur %s", room.name, out["code"])
+                await _safe_send(ws, json.dumps(out))
+
+
+def _enqueue(ws_queue: asyncio.Queue[bytes | None], segment: bytes) -> bool:
+    """Ajoute une phrase à calculer. Si le serveur prend trop de retard, la
+    plus ancienne est abandonnée : mieux vaut perdre une phrase que d'afficher
+    des sous-titres avec une minute de décalage."""
+    dropped = False
+    while ws_queue.qsize() >= settings.max_pending_segments:
+        ws_queue.get_nowait()
+        dropped = True
+    ws_queue.put_nowait(segment)
+    return dropped
+
+
+async def _receive_audio(
+    ws: WebSocket, room: Room, generation: int, queue: asyncio.Queue[bytes | None]
+) -> None:
+    segmenter = pipeline.new_segmenter()
+    while True:
+        if not room.is_current_source(generation):
+            await ws.close(code=4000)  # remplacée par une source plus récente
+            return
+        try:
+            msg = await asyncio.wait_for(ws.receive(), timeout=settings.idle_timeout_seconds)
+        except TimeoutError:
+            await ws.close(code=1001)
+            return
+        if msg["type"] == "websocket.disconnect":
+            return
+        data = msg.get("bytes")
+        if data is not None:
+            if len(data) > settings.max_chunk_bytes:
+                await ws.close(code=1009)
+                return
+            for segment in segmenter.feed(data):
+                if _enqueue(queue, segment):
+                    log.warning("Salle %s : retard, phrase abandonnée", room.name)
+                    await _safe_send(ws, json.dumps(error_message("overloaded")))
+        elif msg.get("text") and _is_stop(msg["text"]):
+            last = segmenter.flush()
+            if last is not None:
+                _enqueue(queue, last)
+            return
+
+
+def _is_stop(text: str) -> bool:
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and data.get("type") == "stop"
+
+
+@router.websocket("/ws/source")
+async def source(ws: WebSocket) -> None:
+    await ws.accept()
+    room = await _read_source_start(ws)
+    if room is None:
+        return
+    generation = room.attach_source()
+    log.info("Salle %s : source connectée", room.name)
+    await ws.send_json(
+        {
+            "v": PROTOCOL_VERSION,
+            "type": "ready",
+            "room": room.name,
+            "src_lang": room.src_lang,
+            "dst_lang": room.dst_lang,
+        }
+    )
+    # Réception et calcul séparés : on continue de lire l'audio pendant que
+    # Whisper travaille, sinon la connexion se bloquerait.
+    queue: asyncio.Queue[bytes | None] = asyncio.Queue()
+    worker = asyncio.create_task(_process_segments(ws, room, queue))
+    try:
+        await _receive_audio(ws, room, generation, queue)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        queue.put_nowait(None)  # termine les phrases en attente puis s'arrête
+        await worker
+        room.detach_source(generation)
+        log.info("Salle %s : source déconnectée", room.name)
+    try:
+        await ws.close(code=1000)
+    except RuntimeError:
+        pass  # déjà fermée
+
+
+# --- Auditeurs : les téléphones et l'écran géant ----------------------------
+
+
+async def _pump(ws: WebSocket, listener: Listener) -> None:
+    while True:
+        message = await listener.queue.get()
+        if message is CLOSE:
+            await ws.close(code=1013)  # trop lent : la page se reconnecte
+            return
+        await ws.send_text(message)
+
+
+async def _drain(ws: WebSocket) -> None:
+    """Les auditeurs n'envoient rien d'utile : on attend juste leur départ."""
+    while True:
+        msg = await ws.receive()
+        if msg["type"] == "websocket.disconnect":
+            return
+
+
+@router.websocket("/ws/listen/{room_name}")
+async def listen(ws: WebSocket, room_name: str) -> None:
+    room = hub.get(room_name)
+    if room is None or not hub.has_capacity():
+        await ws.close(code=1013 if room else 1008)
+        return
+    await ws.accept()
+    listener = room.subscribe()
+    tasks = {asyncio.create_task(_pump(ws, listener)), asyncio.create_task(_drain(ws))}
+    try:
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        room.unsubscribe(listener)
+
+
+# --- Pages HTTP ---------------------------------------------------------------
+
+
+def _room_or_404(room_name: str) -> Room:
+    room = hub.get(room_name)
+    if room is None:
+        raise HTTPException(status_code=404, detail="Salle inconnue")
+    return room
+
+
+@router.get("/", include_in_schema=False)
+def home() -> RedirectResponse:
+    return RedirectResponse(f"/live/{sorted(hub.rooms)[0]}")
+
+
+@router.get("/live/{room_name}", include_in_schema=False)
+def live_page(room_name: str) -> FileResponse:
+    _room_or_404(room_name)
+    return FileResponse(STATIC_DIR / "index.html", headers=PAGE_HEADERS)
+
+
+@router.get("/live/{room_name}/affiche", include_in_schema=False)
+def poster_page(room_name: str) -> FileResponse:
+    _room_or_404(room_name)
+    return FileResponse(STATIC_DIR / "affiche.html", headers=PAGE_HEADERS)
+
+
+@router.get("/live/{room_name}/qr.svg", include_in_schema=False)
+def qr_code(room_name: str) -> Response:
+    import qrcode
+    from qrcode.image.svg import SvgPathImage
+
+    _room_or_404(room_name)
+    url = f"{settings.public_base_url.rstrip('/')}/live/{room_name}"
+    image = qrcode.make(url, image_factory=SvgPathImage, border=2)
+    return Response(image.to_string(encoding="unicode"), media_type="image/svg+xml")
+
+
+@router.get("/live/{room_name}/status")
+def room_status(room_name: str) -> dict[str, object]:
+    return {**_room_or_404(room_name).stats(), "url": f"/live/{room_name}"}

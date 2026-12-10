@@ -54,7 +54,25 @@ class Settings(BaseSettings):
     vad_min_speech_ms: int = 300  # en dessous, on ignore (bruit, toux)
     vad_max_segment_seconds: float = 8.0  # coupe forcée si l'orateur enchaîne
 
+    # --- Diffusion (événement : une source, des centaines d'auditeurs) --------
+    # Clé du programme de capture. Vide = envoi d'audio en diffusion désactivé.
+    source_key: SecretStr | None = None
+    # Salles autorisées, séparées par des virgules (ex. "ndzo,salle-b").
+    broadcast_rooms: str = "ndzo"
+    broadcast_src_lang: str = "en"
+    broadcast_dst_lang: str = "fr"
+    max_listeners: int = 1500  # tout le public peut sortir par la même IP
+    listener_queue_size: int = 200  # au-delà, l'auditeur trop lent est déconnecté
+    caption_history: int = 30  # sous-titres renvoyés à qui arrive en retard
+    max_pending_segments: int = 6  # phrases en attente de calcul avant d'en jeter
+    # Adresse publique de la page, utilisée pour le QR code.
+    public_base_url: str = "http://localhost:8000"
+
     model_config = SettingsConfigDict(env_file=".env")
+
+    @property
+    def room_names(self) -> set[str]:
+        return {r.strip() for r in self.broadcast_rooms.split(",") if r.strip()}
 
 
 settings = Settings()

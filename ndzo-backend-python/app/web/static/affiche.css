@@ -1,0 +1,71 @@
+/* Mêmes trois couleurs que la page des sous-titres. */
+:root {
+  --bg: #0f1b2d;
+  --text: #f3f6fa;
+  --muted: #9fb0c6;
+  --primary: #2ec4b6;
+  --accent: #ffb703;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+.poster {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3vh;
+  min-height: 100vh;
+  padding: 4vh 6vw;
+  text-align: center;
+}
+
+h1 {
+  margin: 0;
+  font-size: clamp(1.8rem, 6vh, 4rem);
+  color: var(--primary);
+}
+
+h1 span {
+  display: block;
+  font-size: 0.5em;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.qr {
+  width: min(70vw, 48vh);
+  padding: 2vh;
+  border-radius: 24px;
+  background: #ffffff; /* un QR code doit rester noir sur blanc pour être lu */
+  border: 6px solid var(--accent);
+}
+
+.steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: clamp(1rem, 2.6vh, 1.6rem);
+  line-height: 1.7;
+}
+
+.steps em { color: var(--muted); }
+
+.url {
+  margin: 0;
+  font-size: clamp(0.9rem, 2.2vh, 1.3rem);
+  color: var(--accent);
+  word-break: break-all;
+}
+
+@media print {
+  :root { --bg: #ffffff; --text: #0f1b2d; --muted: #51627a; }
+}
