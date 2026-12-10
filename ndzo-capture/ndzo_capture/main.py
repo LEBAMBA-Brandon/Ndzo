@@ -232,14 +232,23 @@ async def capture(args: argparse.Namespace, key: str) -> None:
                             + (f"  ⚠ {advice}" if advice else "")
                         )
                     window.clear()
+        except FatalError as exc:
+            audio_errors.append(str(exc))
+        except Exception as exc:  # carte son débranchée, fichier illisible…
+            audio_errors.append(f"lecture audio impossible ({type(exc).__name__} : {exc})")
         finally:
             sender.finished.set()
 
+    # Une panne de lecture audio ne doit jamais passer inaperçue : on la garde
+    # pour arrêter le programme avec un message clair.
+    audio_errors: list[str] = []
     reader = asyncio.create_task(read_audio())
     try:
         await sender.run()
     finally:
         reader.cancel()
+    if audio_errors:
+        raise FatalError(audio_errors[0])
 
 
 def list_devices() -> None:
@@ -275,6 +284,8 @@ def run() -> None:
     key = os.environ.get("NDZO_SOURCE_KEY", "")
     if not args.url or not key:
         sys.exit("Il manque --url (ou NDZO_URL) et la variable NDZO_SOURCE_KEY.")
+    if args.file and not os.path.isfile(args.file):
+        sys.exit(f"Fichier introuvable : {args.file}")
     try:
         asyncio.run(capture(args, key))
     except FatalError as exc:

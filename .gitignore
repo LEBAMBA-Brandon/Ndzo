@@ -10,3 +10,4 @@ __pycache__/
 *.keystore
 key.propertiesbuild/
 *.egg-info/
+*.wav
