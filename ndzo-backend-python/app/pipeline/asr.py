@@ -1,0 +1,130 @@
+"""Transcription de la parole : faster-whisper en local ou API externe."""
+
+import asyncio
+import io
+import logging
+import os
+import wave
+from typing import Any
+
+import httpx
+
+from app.pipeline.base import PipelineError
+from app.pipeline.vad import BYTES_PER_SAMPLE, SAMPLE_RATE
+
+log = logging.getLogger(__name__)
+
+
+def pcm_to_wav(pcm: bytes) -> bytes:
+    """Emballe du PCM 16 kHz 16 bits mono dans un fichier WAV en mémoire."""
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(BYTES_PER_SAMPLE)
+        wav.setframerate(SAMPLE_RATE)
+        wav.writeframes(pcm)
+    return buffer.getvalue()
+
+
+class LocalWhisperTranscriber:
+    """faster-whisper sur CPU.
+
+    Le modèle est chargé une seule fois et partagé par toutes les sessions.
+    Les calculs passent un par un (verrou) : chacun occupe déjà tous les
+    cœurs, en lancer deux à la fois ralentirait les deux.
+    """
+
+    def __init__(
+        self,
+        model: str,
+        models_dir: str,
+        compute_type: str,
+        cpu_threads: int,
+        beam_size: int,
+    ) -> None:
+        self.model_name = model
+        self.models_dir = models_dir
+        self.compute_type = compute_type
+        self.cpu_threads = cpu_threads or os.cpu_count() or 4
+        self.beam_size = beam_size
+        self._model: Any = None
+        self._lock = asyncio.Lock()
+
+    def _load(self) -> Any:
+        if self._model is None:
+            try:
+                from faster_whisper import WhisperModel
+            except ImportError as exc:
+                raise PipelineError(
+                    "asr_unavailable", "faster-whisper absent : pip install '.[local]'"
+                ) from exc
+            log.info("Chargement de Whisper %s (%s threads)", self.model_name, self.cpu_threads)
+            self._model = WhisperModel(
+                self.model_name,
+                device="cpu",
+                compute_type=self.compute_type,
+                cpu_threads=self.cpu_threads,
+                download_root=self.models_dir,
+            )
+        return self._model
+
+    def _run(self, pcm: bytes, lang: str) -> str:
+        import numpy as np
+
+        model = self._load()
+        audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+        segments, _ = model.transcribe(
+            audio,
+            language=lang,
+            beam_size=self.beam_size,
+            vad_filter=False,  # le découpage est déjà fait par le Segmenter
+            condition_on_previous_text=False,  # évite les boucles de répétition
+        )
+        return " ".join(s.text.strip() for s in segments).strip()
+
+    async def transcribe(self, pcm: bytes, lang: str) -> str:
+        async with self._lock:
+            try:
+                return await asyncio.to_thread(self._run, pcm, lang)
+            except PipelineError:
+                raise
+            except Exception as exc:
+                log.exception("Échec de la transcription locale")
+                raise PipelineError("asr_failed", str(exc)) from exc
+
+    async def warmup(self) -> None:
+        await asyncio.to_thread(self._load)
+
+
+class ApiTranscriber:
+    """API de transcription compatible OpenAI (/v1/audio/transcriptions).
+
+    Fonctionne avec OpenAI (whisper-1), Groq (whisper-large-v3), etc. :
+    seuls l'URL, la clé et le nom du modèle changent.
+    """
+
+    def __init__(
+        self, url: str, api_key: str, model: str, client: httpx.AsyncClient | None = None
+    ) -> None:
+        self.url = url
+        self.api_key = api_key
+        self.model = model
+        self._client = client or httpx.AsyncClient()
+
+    async def transcribe(self, pcm: bytes, lang: str) -> str:
+        try:
+            response = await self._client.post(
+                self.url,
+                headers={"Authorization": f"Bearer {self.api_key}"},
+                data={"model": self.model, "language": lang, "response_format": "json"},
+                files={"file": ("segment.wav", pcm_to_wav(pcm), "audio/wav")},
+            )
+            response.raise_for_status()
+            text = response.json().get("text", "")
+        except (httpx.HTTPError, ValueError) as exc:
+            log.warning("Échec de l'API de transcription : %s", exc)
+            raise PipelineError("asr_failed", str(exc)) from exc
+        return str(text).strip()
+
+    async def warmup(self) -> None:
+        return None
