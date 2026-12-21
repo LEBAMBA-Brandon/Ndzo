@@ -3,7 +3,8 @@
 - /ws/source           : le PC de la salle envoie l'audio (clé SOURCE_KEY)
 - /ws/listen/{salle}   : chaque téléphone reçoit les sous-titres (sans compte)
 - /live/{salle}        : page web des sous-titres (?mode=ecran pour le projecteur)
-- /live/{salle}/affiche, /qr.svg, /status : affiche QR, QR code, état pour la régie
+- /live/{salle}/affiche, /qr.svg, /status : affiche QR, QR code, état
+- /regie/{salle} et /ws/regie/{salle} : console de l'opérateur (clé SOURCE_KEY)
 """
 
 import asyncio
@@ -80,6 +81,8 @@ async def _read_source_start(ws: WebSocket) -> Room | None:
     elif not pipeline.supports(room.src_lang, room.dst_lang):
         code = "unsupported_language"
     if code is not None or room is None:
+        if code == "invalid_key":
+            await asyncio.sleep(1)  # ralentit les essais de clé au hasard
         await ws.send_json(error_message(code or "unknown_room"))
         await ws.close(code=1008)
         return None
@@ -97,23 +100,30 @@ async def _safe_send(ws: WebSocket, text: str) -> None:
 
 async def _process_segments(ws: WebSocket, room: Room, queue: asyncio.Queue[bytes | None]) -> None:
     while (segment := await queue.get()) is not None:
+        if room.paused:
+            continue  # régie en pause : on ne transcrit même pas
         started = time.monotonic()
         caption_id: int | None = None
         src_text = ""
         async for out in pipeline.process(segment, room.src_lang, room.dst_lang):
             if isinstance(out, bytes):
                 continue  # pas de voix en diffusion : sous-titres seulement
+            if room.paused:
+                break  # pause demandée pendant le calcul de cette phrase
+            message: str | None = None
             if out["type"] == "transcript":
                 caption_id = room.new_caption_id()
                 src_text = out["text"]
-                await _safe_send(ws, room.publish_caption(caption_id, src_text, None))
+                message = room.publish_caption(caption_id, src_text, None)
             elif out["type"] == "translation" and caption_id is not None:
                 latency = int((time.monotonic() - started) * 1000)
                 message = room.publish_caption(caption_id, src_text, out["text"], latency)
-                await _safe_send(ws, message)
             elif out["type"] == "error":
                 log.warning("Salle %s : erreur moteur %s", room.name, out["code"])
-                await _safe_send(ws, json.dumps(out))
+                room.record_error(out["code"])
+                message = json.dumps(out)
+            if message is not None:
+                await _safe_send(ws, message)
 
 
 def _enqueue(ws_queue: asyncio.Queue[bytes | None], segment: bytes) -> bool:
@@ -151,6 +161,7 @@ async def _receive_audio(
             for segment in segmenter.feed(data):
                 if _enqueue(queue, segment):
                     log.warning("Salle %s : retard, phrase abandonnée", room.name)
+                    room.record_error("overloaded")
                     await _safe_send(ws, json.dumps(error_message("overloaded")))
         elif msg.get("text") and _is_stop(msg["text"]):
             last = segmenter.flush()
@@ -243,6 +254,79 @@ async def listen(ws: WebSocket, room_name: str) -> None:
         room.unsubscribe(listener)
 
 
+# --- Régie : console de l'opérateur ------------------------------------------
+
+
+class RegieCommand(BaseModel):
+    type: str = Field(pattern="^(pause|banner|delete|clear)$")
+    paused: bool = False
+    fr: str = Field(default="", max_length=200)
+    en: str = Field(default="", max_length=200)
+    id: int = 0
+
+
+async def _regie_stats(ws: WebSocket, room: Room) -> None:
+    while True:
+        await ws.send_json(
+            {"v": PROTOCOL_VERSION, "type": "stats", **room.stats(), "total": hub.total_listeners()}
+        )
+        await asyncio.sleep(2)
+
+
+async def _regie_commands(ws: WebSocket, room: Room) -> None:
+    while True:
+        msg = await ws.receive()
+        if msg["type"] == "websocket.disconnect":
+            return
+        try:
+            command = RegieCommand.model_validate_json(msg.get("text") or "")
+        except ValidationError:
+            await ws.send_json(error_message("invalid_command"))
+            continue
+        log.info("Salle %s : commande régie %s", room.name, command.type)
+        if command.type == "pause":
+            room.set_paused(command.paused)
+        elif command.type == "banner":
+            room.set_banner(command.fr, command.en)
+        elif command.type == "delete":
+            room.delete_caption(command.id)
+        elif command.type == "clear":
+            room.clear()
+
+
+@router.websocket("/ws/regie/{room_name}")
+async def regie(ws: WebSocket, room_name: str) -> None:
+    room = hub.get(room_name)
+    if room is None:
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    try:
+        raw = await asyncio.wait_for(ws.receive_json(), timeout=5)
+        key = raw.get("key", "") if isinstance(raw, dict) else ""
+    except (TimeoutError, ValueError, WebSocketDisconnect):
+        await ws.close(code=1008)
+        return
+    if not isinstance(key, str) or not _key_is_valid(key):
+        await asyncio.sleep(1)  # ralentit les essais de clé au hasard
+        await ws.send_json(error_message("invalid_key"))
+        await ws.close(code=1008)
+        return
+    listener = room.subscribe(regie=True)
+    tasks = {
+        asyncio.create_task(_pump(ws, listener)),
+        asyncio.create_task(_regie_stats(ws, room)),
+        asyncio.create_task(_regie_commands(ws, room)),
+    }
+    try:
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        room.unsubscribe(listener)
+
+
 # --- Pages HTTP ---------------------------------------------------------------
 
 
@@ -268,6 +352,12 @@ def live_page(room_name: str) -> FileResponse:
 def poster_page(room_name: str) -> FileResponse:
     _room_or_404(room_name)
     return FileResponse(STATIC_DIR / "affiche.html", headers=PAGE_HEADERS)
+
+
+@router.get("/regie/{room_name}", include_in_schema=False)
+def regie_page(room_name: str) -> FileResponse:
+    _room_or_404(room_name)
+    return FileResponse(STATIC_DIR / "regie.html", headers=PAGE_HEADERS)
 
 
 @router.get("/live/{room_name}/qr.svg", include_in_schema=False)

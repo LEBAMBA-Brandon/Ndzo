@@ -12,6 +12,7 @@
       connecting: "Connexion…",
       live: "En direct",
       waitingSpeaker: "En attente de l'orateur",
+      paused: "Pause",
       reconnecting: "Reconnexion…",
       offline: "Hors ligne",
       waiting: "Les sous-titres apparaîtront ici dès que l'orateur parlera.",
@@ -27,6 +28,7 @@
       connecting: "Connecting…",
       live: "Live",
       waitingSpeaker: "Waiting for the speaker",
+      paused: "Paused",
       reconnecting: "Reconnecting…",
       offline: "Offline",
       waiting: "Captions will appear here as soon as the speaker starts.",
@@ -56,6 +58,7 @@
   let state = "connecting";
   let retry = 0;
   let followLive = true;
+  let banner = null; // { fr, en } envoyé par la régie
 
   // --- Préférences (gardées sur le téléphone) ---------------------------------
 
@@ -94,6 +97,7 @@
     });
     setState(state);
     captions.forEach(renderCaption);
+    renderBanner();
   }
 
   function applySize() {
@@ -108,6 +112,7 @@
       connecting: "connecting",
       live: "live",
       idle: "waitingSpeaker",
+      paused: "paused",
       reconnecting: "reconnecting",
       offline: "offline",
     };
@@ -145,6 +150,52 @@
       secondary.textContent = caption.src;
       el.append(secondary);
     }
+  }
+
+  function renderBanner() {
+    const el = $("banner");
+    if (!banner) {
+      el.hidden = true;
+      return;
+    }
+    const other = lang === "fr" ? "en" : "fr";
+    const main = screenMode ? banner.fr || banner.en : banner[lang] || banner[other];
+    const second = screenMode && banner.fr && banner.en ? banner.en : "";
+    el.replaceChildren();
+    const mainEl = document.createElement("strong");
+    mainEl.textContent = main;
+    el.append(mainEl);
+    if (second) {
+      const secondEl = document.createElement("span");
+      secondEl.textContent = second;
+      el.append(secondEl);
+    }
+    el.hidden = false;
+  }
+
+  function stateFrom(msg) {
+    if (!msg.live) return "idle";
+    return msg.paused ? "paused" : "live";
+  }
+
+  function clearCaptions() {
+    captions.forEach((caption) => caption.el.remove());
+    captions.clear();
+    if (!$("empty")) {
+      const empty = document.createElement("p");
+      empty.className = "empty";
+      empty.id = "empty";
+      empty.textContent = t("waiting");
+      empty.dataset.i18n = "waiting";
+      captionsEl.append(empty);
+    }
+  }
+
+  function deleteCaption(id) {
+    const caption = captions.get(id);
+    if (!caption) return;
+    caption.el.remove();
+    captions.delete(id);
   }
 
   function upsertCaption(msg) {
@@ -208,11 +259,23 @@
       if (msg.type === "hello") {
         srcLang = msg.src_lang;
         dstLang = msg.dst_lang;
-        setState(msg.live ? "live" : "idle");
+        // Le serveur renvoie l'historique juste après : on repart de zéro pour
+        // ne pas garder des phrases effacées par la régie pendant la coupure.
+        clearCaptions();
+        banner = msg.banner || null;
+        renderBanner();
+        setState(stateFrom(msg));
       } else if (msg.type === "status") {
-        setState(msg.live ? "live" : "idle");
+        setState(stateFrom(msg));
       } else if (msg.type === "caption" && typeof msg.id === "number") {
         upsertCaption(msg);
+      } else if (msg.type === "delete") {
+        deleteCaption(msg.id);
+      } else if (msg.type === "clear") {
+        clearCaptions();
+      } else if (msg.type === "banner") {
+        banner = msg.banner || null;
+        renderBanner();
       }
     };
 

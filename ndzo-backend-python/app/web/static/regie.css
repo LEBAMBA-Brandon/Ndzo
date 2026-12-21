@@ -1,0 +1,163 @@
+/* Console de régie : mêmes couleurs que la page public (style.css). */
+.regie {
+  max-width: 1100px;
+  padding-bottom: 40px;
+}
+
+.panel {
+  margin: 0 16px 16px;
+  padding: 16px;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.panel h2 {
+  margin: 0 0 12px;
+  font-size: 1rem;
+}
+
+.panel h2 small {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.row input {
+  flex: 1 1 260px;
+}
+
+input {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--muted);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.regie button {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 10px;
+  background: var(--bg);
+  font-weight: 600;
+}
+
+.regie button.primary {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.regie button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.login label {
+  font-weight: 600;
+}
+
+.error {
+  margin: 10px 0 0;
+  color: var(--danger);
+}
+
+.alert {
+  margin: 0 16px 16px;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  background: var(--danger);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin: 0 16px 16px;
+}
+
+.stat {
+  padding: 14px;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.stat .label {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.stat strong {
+  font-size: 1.5rem;
+}
+
+.stat strong.good { color: var(--primary); }
+.stat strong.warn { color: var(--accent); }
+.stat strong.bad { color: var(--danger); }
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-left: auto;
+}
+
+.links a {
+  color: var(--primary);
+}
+
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.feed {
+  max-height: 50vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.feed li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 10px 0;
+  border-top: 1px solid var(--bg);
+}
+
+.feed .texts {
+  flex: 1;
+  line-height: 1.4;
+}
+
+.feed .en {
+  display: block;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.feed .meta {
+  color: var(--muted);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}

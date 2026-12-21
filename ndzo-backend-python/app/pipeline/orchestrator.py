@@ -1,4 +1,5 @@
 import logging
+import re
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -13,6 +14,33 @@ from app.pipeline.vad import Segmenter
 from app.schemas.messages import error_message, transcript_message, translation_message
 
 log = logging.getLogger(__name__)
+
+# Phrases que Whisper « invente » sur de la musique, des applaudissements ou
+# un bruit de salle (il a appris sur des vidéos qui finissent ainsi).
+HALLUCINATIONS = {
+    "thank you",
+    "thank you very much",
+    "thanks for watching",
+    "thank you for watching",
+    "please subscribe",
+    "subscribe to my channel",
+    "you",
+    "bye",
+    "so",
+    "okay",
+    "music",
+    "applause",
+    "silence",
+}
+
+
+def is_hallucination(text: str) -> bool:
+    """Vrai pour une phrase vide de sens, typique d'un faux déclenchement."""
+    normalized = re.sub(r"[^a-z ]", "", text.lower()).strip()
+    normalized = re.sub(r" +", " ", normalized)
+    if not normalized:
+        return True
+    return normalized in HALLUCINATIONS
 
 
 class Pipeline:
@@ -50,7 +78,9 @@ class Pipeline:
         au lieu de couper la session : la phrase suivante pourra réussir."""
         try:
             text = await self.asr.transcribe(segment, src)
-            if not text:
+            if is_hallucination(text):
+                if text:
+                    log.info("Phrase ignorée (probable faux déclenchement) : %r", text)
                 return
             yield transcript_message(text, final=True)
             translated = await self.translator.translate(text, src, dst)

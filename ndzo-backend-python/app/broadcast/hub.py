@@ -22,6 +22,7 @@ CLOSE = None
 @dataclass(eq=False)
 class Listener:
     queue: asyncio.Queue[str | None]
+    regie: bool = False  # la console de régie n'est pas comptée dans le public
 
 
 @dataclass
@@ -38,12 +39,17 @@ class Room:
     last_caption_at: float | None = None
     last_latency_ms: int | None = None
     dropped_listeners: int = 0
+    # Contrôles de la régie.
+    paused: bool = False  # musique, pause, passage privé : rien n'est publié
+    banner: dict[str, str] | None = None  # message affiché sur tous les écrans
+    errors: dict[str, int] = field(default_factory=dict)
+    _deleted: set[int] = field(default_factory=set)
     _next_id: int = 0
 
     # --- Auditeurs ---------------------------------------------------------
 
-    def subscribe(self) -> Listener:
-        listener = Listener(asyncio.Queue(maxsize=self.queue_size))
+    def subscribe(self, regie: bool = False) -> Listener:
+        listener = Listener(asyncio.Queue(maxsize=self.queue_size), regie=regie)
         # Le nouveau venu reçoit d'abord l'état, puis les dernières phrases.
         listener.queue.put_nowait(self._hello())
         for message in list(self.history.values())[-(self.queue_size - 2) :]:
@@ -96,10 +102,13 @@ class Room:
         src_text: str,
         dst_text: str | None,
         latency_ms: int | None = None,
-    ) -> str:
+    ) -> str | None:
         """Publie une phrase. Elle part deux fois : d'abord l'anglais seul
         (dst_text=None) dès la transcription, puis complétée par le français.
-        Les pages remplacent la phrase qui porte le même id."""
+        Les pages remplacent la phrase qui porte le même id. Rend None si la
+        régie a supprimé la phrase entre-temps."""
+        if caption_id in self._deleted:
+            return None
         payload: dict[str, Any] = {
             "v": PROTOCOL_VERSION,
             "type": "caption",
@@ -107,6 +116,8 @@ class Room:
             "src": src_text,
             "dst": dst_text,
             "final": dst_text is not None,
+            # Heure serveur (ms) : sert au test de charge à mesurer la diffusion.
+            "ts": int(time.time() * 1000),
         }
         if latency_ms is not None:
             payload["latency_ms"] = latency_ms
@@ -120,6 +131,38 @@ class Room:
         self._publish(message)
         return message
 
+    # --- Régie ---------------------------------------------------------------
+
+    def set_paused(self, paused: bool) -> None:
+        self.paused = paused
+        self._publish(self._status())
+
+    def set_banner(self, fr: str, en: str) -> None:
+        """Message sur tous les écrans (ex. « Pause, reprise à 15 h »).
+        Deux textes vides retirent le message."""
+        fr, en = fr.strip()[:200], en.strip()[:200]
+        self.banner = {"fr": fr, "en": en} if (fr or en) else None
+        self._publish(
+            json.dumps(
+                {"v": PROTOCOL_VERSION, "type": "banner", "banner": self.banner},
+                ensure_ascii=False,
+            )
+        )
+
+    def delete_caption(self, caption_id: int) -> None:
+        """Retire une phrase mal transcrite ou mal traduite de tous les écrans."""
+        self._deleted.add(caption_id)
+        self.history.pop(caption_id, None)
+        self._publish(json.dumps({"v": PROTOCOL_VERSION, "type": "delete", "id": caption_id}))
+
+    def clear(self) -> None:
+        """Vide les écrans (ex. entre deux intervenants)."""
+        self.history.clear()
+        self._publish(json.dumps({"v": PROTOCOL_VERSION, "type": "clear"}))
+
+    def record_error(self, code: str) -> None:
+        self.errors[code] = self.errors.get(code, 0) + 1
+
     # --- État ----------------------------------------------------------------
 
     def _hello(self) -> str:
@@ -131,11 +174,21 @@ class Room:
                 "src_lang": self.src_lang,
                 "dst_lang": self.dst_lang,
                 "live": self.source_connected,
-            }
+                "paused": self.paused,
+                "banner": self.banner,
+            },
+            ensure_ascii=False,
         )
 
     def _status(self) -> str:
-        return json.dumps({"v": PROTOCOL_VERSION, "type": "status", "live": self.source_connected})
+        return json.dumps(
+            {
+                "v": PROTOCOL_VERSION,
+                "type": "status",
+                "live": self.source_connected,
+                "paused": self.paused,
+            }
+        )
 
     def stats(self) -> dict[str, Any]:
         age = None
@@ -144,11 +197,14 @@ class Room:
         return {
             "room": self.name,
             "live": self.source_connected,
-            "listeners": len(self.listeners),
+            "listeners": sum(1 for listener in self.listeners if not listener.regie),
             "dropped_listeners": self.dropped_listeners,
             "captions": self._next_id,
             "last_caption_age_s": age,
             "last_latency_ms": self.last_latency_ms,
+            "paused": self.paused,
+            "banner": self.banner,
+            "errors": dict(self.errors),
         }
 
 
