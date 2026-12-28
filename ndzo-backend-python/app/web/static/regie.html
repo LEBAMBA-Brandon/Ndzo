@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Ndzo · Régie</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/regie.css">
+</head>
+<body class="regie">
+  <header class="bar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">N</span>
+      <span class="title">Régie · <span id="room-name"></span></span>
+    </div>
+    <span class="status" id="status" role="status" aria-live="polite">
+      <span class="dot" aria-hidden="true"></span>
+      <span id="status-text">Déconnecté</span>
+    </span>
+  </header>
+
+  <!-- Connexion : la clé est celle du programme de capture (SOURCE_KEY). -->
+  <form class="panel login" id="login">
+    <label for="key">Clé de régie</label>
+    <div class="row">
+      <input id="key" type="password" autocomplete="current-password" required>
+      <button type="submit" class="primary">Se connecter</button>
+    </div>
+    <p class="error" id="login-error" hidden></p>
+  </form>
+
+  <main id="console" hidden>
+    <div class="alert" id="alert" hidden></div>
+
+    <section class="stats" aria-label="État">
+      <div class="stat"><span class="label">Son reçu</span><strong id="s-live">—</strong></div>
+      <div class="stat"><span class="label">Public connecté</span><strong id="s-listeners">—</strong></div>
+      <div class="stat"><span class="label">Retard (dernière phrase)</span><strong id="s-latency">—</strong></div>
+      <div class="stat"><span class="label">Dernière phrase</span><strong id="s-age">—</strong></div>
+      <div class="stat"><span class="label">Phrases</span><strong id="s-captions">—</strong></div>
+      <div class="stat"><span class="label">Incidents</span><strong id="s-errors">—</strong></div>
+    </section>
+
+    <section class="panel actions" aria-label="Actions">
+      <button type="button" id="pause" class="primary">Mettre en pause</button>
+      <button type="button" id="clear">Effacer les écrans</button>
+      <span class="links">
+        <a id="link-live" target="_blank" rel="noopener">Page public</a>
+        <a id="link-screen" target="_blank" rel="noopener">Écran géant</a>
+        <a id="link-poster" target="_blank" rel="noopener">Affiche QR</a>
+      </span>
+    </section>
+
+    <section class="panel" aria-label="Message sur les écrans">
+      <h2>Message sur tous les écrans</h2>
+      <div class="presets">
+        <button type="button" data-fr="Pause, reprise dans quelques minutes" data-en="Break, we will be back in a few minutes">Pause</button>
+        <button type="button" data-fr="Questions du public" data-en="Questions from the audience">Questions</button>
+        <button type="button" data-fr="Merci de votre attention" data-en="Thank you for your attention">Fin</button>
+        <button type="button" data-fr="Sous-titres momentanément interrompus" data-en="Captions temporarily interrupted">Incident</button>
+      </div>
+      <div class="row">
+        <input id="banner-fr" maxlength="200" aria-label="Message en français" placeholder="Texte en français">
+        <input id="banner-en" maxlength="200" aria-label="Message en anglais" placeholder="Text in English">
+      </div>
+      <div class="row">
+        <button type="button" id="banner-send" class="primary">Afficher</button>
+        <button type="button" id="banner-clear">Retirer le message</button>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Phrases diffusées">
+      <h2>Phrases diffusées <small>(« Retirer » efface une phrase fausse de tous les écrans)</small></h2>
+      <ol class="feed" id="feed"></ol>
+    </section>
+  </main>
+
+  <script src="/static/regie.js"></script>
+</body>
+</html>

@@ -5,10 +5,16 @@ Requires-Python: >=3.11
 Requires-Dist: fastapi
 Requires-Dist: uvicorn[standard]
 Requires-Dist: pydantic-settings
+Requires-Dist: httpx
+Requires-Dist: qrcode
+Provides-Extra: local
+Requires-Dist: faster-whisper>=1.0; extra == "local"
+Requires-Dist: ctranslate2>=4.0; extra == "local"
+Requires-Dist: sentencepiece; extra == "local"
+Requires-Dist: numpy; extra == "local"
 Provides-Extra: dev
 Requires-Dist: pytest; extra == "dev"
 Requires-Dist: pytest-cov; extra == "dev"
-Requires-Dist: httpx; extra == "dev"
 Requires-Dist: ruff; extra == "dev"
 Requires-Dist: mypy; extra == "dev"
 Requires-Dist: bandit; extra == "dev"

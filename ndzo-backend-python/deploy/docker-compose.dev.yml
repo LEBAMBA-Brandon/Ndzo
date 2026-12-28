@@ -1,7 +1,8 @@
+# Essai sans domaine ni HTTPS : construit l'image depuis le code local.
 services:
   api:
     build:
       context: ..
     env_file: ../.env
     ports:
-      - "8000:8000"
+      - "${NDZO_PORT:-8000}:8000"

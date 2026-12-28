@@ -1,12 +1,19 @@
 fastapi
 uvicorn[standard]
 pydantic-settings
+httpx
+qrcode
 
 [dev]
 pytest
 pytest-cov
-httpx
 ruff
 mypy
 bandit
 pip-audit
+
+[local]
+faster-whisper>=1.0
+ctranslate2>=4.0
+sentencepiece
+numpy

@@ -8,12 +8,9 @@ from app.config import settings
 
 
 def _get_signing_key() -> bytes:
-    secret = getattr(settings, "secret_key", None) or getattr(settings, "app_secret_key", None)
-    if isinstance(secret, bytes) and secret:
-        return secret
-    if isinstance(secret, str) and secret:
-        return secret.encode("utf-8")
-    return b"dev-secret-key-change-in-production"
+    # APP_SECRET est obligatoire (Settings refuse de démarrer sans) : aucune
+    # clé de secours, sinon n'importe qui pourrait fabriquer des jetons.
+    return settings.app_secret.encode("utf-8")
 
 
 def _b64url_encode(raw: bytes) -> str:
@@ -25,10 +22,12 @@ def _b64url_decode(data: str) -> bytes:
     return base64.urlsafe_b64decode((data + padding).encode("ascii"))
 
 
-def create_token(ttl_seconds: int = 3600) -> tuple[str, int]:
+def create_token(ttl_seconds: int | None = None) -> tuple[str, int]:
     """
-    Génère un jeton signé (payload.signature) et retourne (token, expires_at).
+    Génère un jeton signé (payload.signature) et retourne (token, durée de validité en s).
     """
+    if ttl_seconds is None:
+        ttl_seconds = settings.token_ttl_seconds
     expires_at = int(time.time()) + ttl_seconds
     nonce = secrets.token_hex(8)
     payload_raw = f"{expires_at}:{nonce}".encode("utf-8")
@@ -42,14 +41,14 @@ def create_token(ttl_seconds: int = 3600) -> tuple[str, int]:
     sig_b64 = _b64url_encode(signature)
 
     token = f"{payload_b64}.{sig_b64}"
-    return token, expires_at
+    return token, ttl_seconds
 
 
 def verify_token(token: str) -> bool:
     """
     Vérifie la structure, la signature HMAC et l'expiration du jeton.
     """
-    if not isinstance(token, str) or "." not in token:
+    if not isinstance(token, str) or "." not in token or not token.isascii():
         return False
 
     parts = token.split(".")

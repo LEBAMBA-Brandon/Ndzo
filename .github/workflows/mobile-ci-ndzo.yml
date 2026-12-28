@@ -1,9 +1,9 @@
 name: mobile-ci
 on:
   push:
-    paths: ["mobile/**", ".github/workflows/mobile-ci.yml"]
+    paths: ["mobile/**", ".github/workflows/mobile-ci-ndzo.yml"]
   pull_request:
-    paths: ["mobile/**", ".github/workflows/mobile-ci.yml"]
+    paths: ["mobile/**", ".github/workflows/mobile-ci-ndzo.yml"]
 
 jobs:
   test:
@@ -16,6 +16,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: 3.50.2
           cache: true
       - run: flutter pub get
       - run: dart format --set-exit-if-changed .
@@ -38,6 +39,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: 3.50.2
           cache: true
       - run: flutter build apk --release --dart-define=API_URL=${{ secrets.API_URL }}
       - uses: actions/upload-artifact@v4

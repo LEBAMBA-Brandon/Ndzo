@@ -10,13 +10,20 @@ dependencies = [
     "fastapi",
     "uvicorn[standard]",
     "pydantic-settings",
+    "httpx",
+    "qrcode",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "pytest-cov", "httpx", "ruff", "mypy", "bandit", "pip-audit"]
+# Modèles sur CPU (transcription + traduction). Inutile si tout passe par API.
+local = ["faster-whisper>=1.0", "ctranslate2>=4.0", "sentencepiece", "numpy"]
+dev = ["pytest", "pytest-cov", "ruff", "mypy", "bandit", "pip-audit"]
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+[tool.setuptools.package-data]
+app = ["web/static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -29,4 +36,5 @@ line-length = 100
 select = ["E", "F", "I", "B"]
 
 [tool.mypy]
+plugins = ["pydantic.mypy"]
 ignore_missing_imports = true

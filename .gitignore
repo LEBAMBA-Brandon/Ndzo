@@ -8,4 +8,6 @@ __pycache__/
 .env
 *.jks
 *.keystore
-key.properties
+key.propertiesbuild/
+*.egg-info/
+*.wav

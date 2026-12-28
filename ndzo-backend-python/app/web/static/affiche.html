@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Ndzo · Affiche QR code</title>
+  <link rel="stylesheet" href="/static/affiche.css">
+</head>
+<body>
+  <!-- À projeter entre deux interventions ou à imprimer (Ctrl+P). -->
+  <main class="poster">
+    <h1>Sous-titres en direct<span>Live captions</span></h1>
+    <img class="qr" src="qr.svg" alt="QR code vers la page des sous-titres">
+    <ol class="steps">
+      <li><strong>Scannez</strong> avec l'appareil photo · <em>Scan with your camera</em></li>
+      <li><strong>Choisissez</strong> Français ou English · <em>Pick your language</em></li>
+      <li><strong>Lisez</strong>, rien à installer · <em>Read, nothing to install</em></li>
+    </ol>
+    <p class="url" id="url"></p>
+  </main>
+  <script src="/static/affiche.js"></script>
+</body>
+</html>
