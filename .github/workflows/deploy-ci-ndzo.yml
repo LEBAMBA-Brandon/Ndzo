@@ -40,7 +40,7 @@ jobs:
           source: "ndzo-backend-python/deploy/docker-compose.yml,ndzo-backend-python/deploy/ndzo.caddy"
           target: "~/ndzo"
           strip_components: 2
-      - uses: appleboy/ssh-action@v1.0.3
+      - uses: appleboy/ssh-action@v1.2.5
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USER: ${{ github.actor }}
