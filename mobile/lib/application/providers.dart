@@ -34,7 +34,7 @@ class SessionNotifier extends Notifier<SessionState> {
   @override
   SessionState build() => const SessionState();
 
-  Future<void> start({String src = 'fr', String dst = 'en'}) async {
+  Future<void> start({String src = 'en', String dst = 'fr'}) async {
     if (state.status == SessionStatus.connecting ||
         state.status == SessionStatus.live) {
       return;
