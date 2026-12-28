@@ -1,5 +1,10 @@
 # Production. Le fichier .env (à côté de celui-ci sur le VPS) doit contenir au
 # moins APP_SECRET, SOURCE_KEY et NDZO_DOMAIN : voir .env.example.
+#
+# Le HTTPS est assuré par le Caddy du VPS, partagé avec les autres projets.
+# Une seule fois, après le premier déploiement :
+#   sudo cp ~/ndzo/ndzo.caddy /etc/caddy/sites/
+#   sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
 services:
   api:
     image: ghcr.io/lebamba-brandon/ndzo-api:latest
@@ -7,23 +12,7 @@ services:
     environment:
       # Adresse du QR code, déduite du domaine.
       PUBLIC_BASE_URL: https://${NDZO_DOMAIN:?NDZO_DOMAIN manque dans .env}
-    expose:
-      - "8000"
-    restart: unless-stopped
-
-  caddy:
-    image: caddy:2
-    environment:
-      NDZO_DOMAIN: ${NDZO_DOMAIN}
     ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-    depends_on:
-      - api
+      # Accessible seulement depuis le VPS : le public passe par Caddy.
+      - "127.0.0.1:8100:8000"
     restart: unless-stopped
-
-volumes:
-  caddy_data:
