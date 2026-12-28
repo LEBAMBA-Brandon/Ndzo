@@ -37,15 +37,26 @@ jobs:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SERVER_SSH_KEY }}
-          source: "ndzo-backend-python/deploy/docker-compose.yml,ndzo-backend-python/deploy/Caddyfile"
+          source: "ndzo-backend-python/deploy/docker-compose.yml,ndzo-backend-python/deploy/ndzo.caddy"
           target: "~/ndzo"
           strip_components: 2
       - uses: appleboy/ssh-action@v1.0.3
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
         with:
+          envs: GHCR_TOKEN,GHCR_USER
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SERVER_SSH_KEY }}
           script: |
+            set -e
             cd ~/ndzo
+            # Connexion à GHCR dans un dossier temporaire : l'image est privée,
+            # et la connexion des autres projets du VPS n'est pas touchée.
+            export DOCKER_CONFIG="$(mktemp -d)"
+            trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
             docker compose pull
-            docker compose up -d
+            # Échoue si le serveur n'est pas prêt (modèles chargés) à temps.
+            docker compose up -d --wait --wait-timeout 180

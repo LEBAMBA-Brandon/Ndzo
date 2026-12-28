@@ -1,6 +1,0 @@
-# HTTPS automatique (Let's Encrypt). Le domaine vient de NDZO_DOMAIN (.env) et
-# doit pointer vers l'adresse IP du VPS.
-{$NDZO_DOMAIN} {
-	encode gzip
-	reverse_proxy api:8000
-}

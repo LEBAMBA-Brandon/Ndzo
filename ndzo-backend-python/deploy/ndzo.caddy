@@ -1,0 +1,7 @@
+# Site Ndzo pour le Caddy déjà installé sur le VPS (HTTPS automatique).
+# À installer une seule fois, voir docker-compose.yml. Le domaine doit être le
+# même que NDZO_DOMAIN dans .env, et pointer vers l'adresse IP du VPS.
+ndzo.kernelmind.org {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8100
+}
