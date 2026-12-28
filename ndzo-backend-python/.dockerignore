@@ -1,7 +1,9 @@
 .venv
 __pycache__
 .env
+.env.*
 tests
 deploy
 models
-scripts
+build
+*.egg-info

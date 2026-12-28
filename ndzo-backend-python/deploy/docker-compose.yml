@@ -1,16 +1,20 @@
+# Production. Le fichier .env (à côté de celui-ci sur le VPS) doit contenir au
+# moins APP_SECRET, SOURCE_KEY et NDZO_DOMAIN : voir .env.example.
 services:
   api:
-    image: ghcr.io/TON_COMPTE_GITHUB_EN_MINUSCULES/ndzo-api:latest
+    image: ghcr.io/lebamba-brandon/ndzo-api:latest
     env_file: .env
+    environment:
+      # Adresse du QR code, déduite du domaine.
+      PUBLIC_BASE_URL: https://${NDZO_DOMAIN:?NDZO_DOMAIN manque dans .env}
     expose:
       - "8000"
-    volumes:
-      # Modèles Whisper (téléchargés au 1er démarrage) et Opus-MT converti.
-      - ./models:/models
     restart: unless-stopped
 
   caddy:
     image: caddy:2
+    environment:
+      NDZO_DOMAIN: ${NDZO_DOMAIN}
     ports:
       - "80:80"
       - "443:443"

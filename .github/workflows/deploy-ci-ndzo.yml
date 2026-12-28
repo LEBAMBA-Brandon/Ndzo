@@ -47,9 +47,5 @@ jobs:
           key: ${{ secrets.SERVER_SSH_KEY }}
           script: |
             cd ~/ndzo
-            # Le conteneur tourne en utilisateur ndzo (uid 1000) : il doit
-            # pouvoir écrire les modèles téléchargés.
-            mkdir -p models
-            chown 1000:1000 models 2>/dev/null || true
             docker compose pull
             docker compose up -d
