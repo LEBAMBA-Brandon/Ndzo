@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field, ValidationError
 
 from app.api.ws import pipeline
+from app.broadcast.backlog import Backlog
 from app.broadcast.hub import CLOSE, Hub, Listener, Room
 from app.config import settings
 from app.schemas.messages import PROTOCOL_VERSION, error_message
@@ -98,49 +99,38 @@ async def _safe_send(ws: WebSocket, text: str) -> None:
         pass
 
 
-async def _process_segments(ws: WebSocket, room: Room, queue: asyncio.Queue[bytes | None]) -> None:
-    while (segment := await queue.get()) is not None:
+async def _process_segments(ws: WebSocket, room: Room, backlog: Backlog) -> None:
+    while (item := await backlog.take()) is not None:
+        segment, arrived = item
         if room.paused:
             continue  # régie en pause : on ne transcrit même pas
-        started = time.monotonic()
         caption_id: int | None = None
         src_text = ""
         async for out in pipeline.process(segment, room.src_lang, room.dst_lang):
             if isinstance(out, bytes):
                 continue  # pas de voix en diffusion : sous-titres seulement
-            if room.paused:
-                break  # pause demandée pendant le calcul de cette phrase
+            if room.paused and caption_id is None:
+                break  # pause demandée avant l'affichage de cette phrase
             message: str | None = None
             if out["type"] == "transcript":
                 caption_id = room.new_caption_id()
                 src_text = out["text"]
                 message = room.publish_caption(caption_id, src_text, None)
             elif out["type"] == "translation" and caption_id is not None:
-                latency = int((time.monotonic() - started) * 1000)
+                latency = int((time.monotonic() - arrived) * 1000)
                 message = room.publish_caption(caption_id, src_text, out["text"], latency)
             elif out["type"] == "error":
                 log.warning("Salle %s : erreur moteur %s", room.name, out["code"])
                 room.record_error(out["code"])
+                if caption_id is not None:
+                    # Traduction en échec : l'anglais reste affiché tel quel.
+                    room.publish_caption(caption_id, src_text, None, final=True)
                 message = json.dumps(out)
             if message is not None:
                 await _safe_send(ws, message)
 
 
-def _enqueue(ws_queue: asyncio.Queue[bytes | None], segment: bytes) -> bool:
-    """Ajoute une phrase à calculer. Si le serveur prend trop de retard, la
-    plus ancienne est abandonnée : mieux vaut perdre une phrase que d'afficher
-    des sous-titres avec une minute de décalage."""
-    dropped = False
-    while ws_queue.qsize() >= settings.max_pending_segments:
-        ws_queue.get_nowait()
-        dropped = True
-    ws_queue.put_nowait(segment)
-    return dropped
-
-
-async def _receive_audio(
-    ws: WebSocket, room: Room, generation: int, queue: asyncio.Queue[bytes | None]
-) -> None:
+async def _receive_audio(ws: WebSocket, room: Room, generation: int, backlog: Backlog) -> None:
     segmenter = pipeline.new_segmenter()
     while True:
         if not room.is_current_source(generation):
@@ -159,14 +149,14 @@ async def _receive_audio(
                 await ws.close(code=1009)
                 return
             for segment in segmenter.feed(data):
-                if _enqueue(queue, segment):
+                if backlog.put(segment):
                     log.warning("Salle %s : retard, phrase abandonnée", room.name)
                     room.record_error("overloaded")
                     await _safe_send(ws, json.dumps(error_message("overloaded")))
         elif msg.get("text") and _is_stop(msg["text"]):
             last = segmenter.flush()
             if last is not None:
-                _enqueue(queue, last)
+                backlog.put(last)
             return
 
 
@@ -197,17 +187,19 @@ async def source(ws: WebSocket) -> None:
     )
     # Réception et calcul séparés : on continue de lire l'audio pendant que
     # Whisper travaille, sinon la connexion se bloquerait.
-    queue: asyncio.Queue[bytes | None] = asyncio.Queue()
-    worker = asyncio.create_task(_process_segments(ws, room, queue))
+    backlog = Backlog(settings.max_pending_segments)
+    worker = asyncio.create_task(_process_segments(ws, room, backlog))
     try:
-        await _receive_audio(ws, room, generation, queue)
+        await _receive_audio(ws, room, generation, backlog)
     except WebSocketDisconnect:
         pass
     finally:
-        queue.put_nowait(None)  # termine les phrases en attente puis s'arrête
-        await worker
-        room.detach_source(generation)
-        log.info("Salle %s : source déconnectée", room.name)
+        backlog.close()  # termine les phrases en attente puis s'arrête
+        try:
+            await worker
+        finally:
+            room.detach_source(generation)
+            log.info("Salle %s : source déconnectée", room.name)
     try:
         await ws.close(code=1000)
     except RuntimeError:
@@ -248,10 +240,12 @@ async def listen(ws: WebSocket, room_name: str) -> None:
     except WebSocketDisconnect:
         pass
     finally:
+        # Avant tout await : si le serveur annule cette connexion, la suite
+        # peut être interrompue et l'auditeur resterait compté pour toujours.
+        room.unsubscribe(listener)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        room.unsubscribe(listener)
 
 
 # --- Régie : console de l'opérateur ------------------------------------------
@@ -321,10 +315,12 @@ async def regie(ws: WebSocket, room_name: str) -> None:
     try:
         await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:
+        # Avant tout await : si le serveur annule cette connexion, la suite
+        # peut être interrompue et l'auditeur resterait compté pour toujours.
+        room.unsubscribe(listener)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        room.unsubscribe(listener)
 
 
 # --- Pages HTTP ---------------------------------------------------------------

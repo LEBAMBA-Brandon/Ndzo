@@ -36,7 +36,7 @@ HALLUCINATIONS = {
 
 def is_hallucination(text: str) -> bool:
     """Vrai pour une phrase vide de sens, typique d'un faux déclenchement."""
-    normalized = re.sub(r"[^a-z ]", "", text.lower()).strip()
+    normalized = re.sub(r"[^a-z0-9 ]", "", text.lower()).strip()
     normalized = re.sub(r" +", " ", normalized)
     if not normalized:
         return True

@@ -102,6 +102,7 @@ class Room:
         src_text: str,
         dst_text: str | None,
         latency_ms: int | None = None,
+        final: bool | None = None,
     ) -> str | None:
         """Publie une phrase. Elle part deux fois : d'abord l'anglais seul
         (dst_text=None) dès la transcription, puis complétée par le français.
@@ -115,7 +116,8 @@ class Room:
             "id": caption_id,
             "src": src_text,
             "dst": dst_text,
-            "final": dst_text is not None,
+            # final=True sans traduction : elle a échoué, l'anglais reste seul.
+            "final": dst_text is not None if final is None else final,
             # Heure serveur (ms) : sert au test de charge à mesurer la diffusion.
             "ts": int(time.time() * 1000),
         }
@@ -156,7 +158,9 @@ class Room:
         self._publish(json.dumps({"v": PROTOCOL_VERSION, "type": "delete", "id": caption_id}))
 
     def clear(self) -> None:
-        """Vide les écrans (ex. entre deux intervenants)."""
+        """Vide les écrans (ex. entre deux intervenants). Les phrases encore
+        en cours de traduction ne doivent pas réapparaître ensuite."""
+        self._deleted.update(self.history)
         self.history.clear()
         self._publish(json.dumps({"v": PROTOCOL_VERSION, "type": "clear"}))
 

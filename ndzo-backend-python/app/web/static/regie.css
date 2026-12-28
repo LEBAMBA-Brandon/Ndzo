@@ -74,7 +74,7 @@ input {
   padding: 14px 16px;
   border-radius: var(--radius);
   background: var(--danger);
-  color: #ffffff;
+  color: #0f1b2d; /* foncé sur rouge clair : lisible dans les deux thèmes */
   font-weight: 600;
 }
 

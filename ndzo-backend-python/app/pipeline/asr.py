@@ -5,6 +5,7 @@ import io
 import logging
 import os
 import wave
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -59,8 +60,10 @@ class LocalWhisperTranscriber:
                     "asr_unavailable", "faster-whisper absent : pip install '.[local]'"
                 ) from exc
             log.info("Chargement de Whisper %s (%s threads)", self.model_name, self.cpu_threads)
+            # Modèle inclus dans l'image Docker s'il y est, sinon téléchargé.
+            bundled = Path(self.models_dir) / f"whisper-{self.model_name}"
             self._model = WhisperModel(
-                self.model_name,
+                str(bundled) if bundled.is_dir() else self.model_name,
                 device="cpu",
                 compute_type=self.compute_type,
                 cpu_threads=self.cpu_threads,

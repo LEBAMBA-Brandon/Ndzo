@@ -8,6 +8,7 @@ from starlette.websockets import WebSocketDisconnect
 from app.api import broadcast
 from app.main import app
 from tests.audio import chunks, silence, tone
+from tests.sockets import open_ws
 
 
 @pytest.fixture()
@@ -50,8 +51,8 @@ def test_listener_rejects_unknown_room(client: TestClient) -> None:
 
 def test_one_source_many_listeners(client: TestClient) -> None:
     with (
-        client.websocket_connect("/ws/listen/ndzo") as phone_a,
-        client.websocket_connect("/ws/listen/ndzo") as phone_b,
+        open_ws(client, "/ws/listen/ndzo") as phone_a,
+        open_ws(client, "/ws/listen/ndzo") as phone_b,
     ):
         for phone in (phone_a, phone_b):
             hello = phone.receive_json()
@@ -64,7 +65,12 @@ def test_one_source_many_listeners(client: TestClient) -> None:
                 src.send_bytes(chunk)
 
             for phone in (phone_a, phone_b):
-                assert phone.receive_json() == {"v": 1, "type": "status", "live": True}
+                assert phone.receive_json() == {
+                    "v": 1,
+                    "type": "status",
+                    "live": True,
+                    "paused": False,
+                }
                 first = phone.receive_json()
                 assert first["type"] == "caption" and first["dst"] is None
                 final = phone.receive_json()
@@ -77,10 +83,15 @@ def test_one_source_many_listeners(client: TestClient) -> None:
             assert src.receive_json()["final"] is True
             src.send_text('{"type": "stop"}')
 
-        assert phone_a.receive_json() == {"v": 1, "type": "status", "live": False}
+        assert phone_a.receive_json() == {
+            "v": 1,
+            "type": "status",
+            "live": False,
+            "paused": False,
+        }
 
         # Un téléphone qui arrive en retard récupère la dernière phrase.
-        with client.websocket_connect("/ws/listen/ndzo") as late:
+        with open_ws(client, "/ws/listen/ndzo") as late:
             assert late.receive_json()["type"] == "hello"
             assert late.receive_json()["final"] is True
 

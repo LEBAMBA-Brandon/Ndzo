@@ -1,5 +1,5 @@
 from app.pipeline.vad import Segmenter
-from tests.audio import chunks, silence, tone
+from tests.audio import chunks, mix, noise, silence, tone
 
 
 def _segmenter(max_seconds: float = 8.0) -> Segmenter:
@@ -46,3 +46,33 @@ def test_flush_returns_unfinished_sentence() -> None:
     assert _feed_all(seg, tone(1.0)) == []
     assert seg.flush() is not None
     assert seg.flush() is None
+
+
+def test_pauses_are_heard_in_a_noisy_room() -> None:
+    # Bruit de fond à 600, deux fois au-dessus du seuil minimal de 300.
+    speech = tone(2.0) + silence(1.0)
+    pcm = noise(4.0, 600) + mix(speech * 3, noise(9.0, 600, seed=2))
+    segments = _feed_all(_segmenter(), pcm)
+    # Un segment de bruit pendant les 3 s de démarrage, puis une phrase par prise.
+    assert len(segments) == 4
+    assert all(len(s) / 32000 < 4 for s in segments[-3:])
+
+
+def test_forced_cut_falls_between_words_and_loses_nothing() -> None:
+    # 3 s de voix, un creux de 90 ms (trop court pour une pause), puis 3 s.
+    words = tone(3.0) + silence(0.09) + tone(3.0)
+    seg = _segmenter(max_seconds=4.0)
+    segments = _feed_all(seg, words)
+    last = seg.flush()
+    assert len(segments) == 1 and last is not None
+    assert 3.0 <= len(segments[0]) / 32000 <= 3.12
+    assert segments[0] + last == words
+
+
+def test_soft_start_of_the_sentence_is_kept() -> None:
+    # 1 s de silence, une attaque douce (sous le seuil), puis la voix.
+    soft = tone(0.15, amplitude=200)
+    segments = _feed_all(_segmenter(), silence(1.0) + soft + tone(1.0) + silence(1.0))
+    assert len(segments) == 1
+    assert soft in segments[0]
+    assert len(segments[0]) / 32000 < 2.0  # pas toute la seconde de silence

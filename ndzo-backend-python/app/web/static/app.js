@@ -135,6 +135,8 @@
     const wanted = lang === dstLang ? caption.dst : caption.src;
     if (wanted) {
       main.textContent = wanted;
+    } else if (caption.final) {
+      main.textContent = caption.src; // traduction en échec : anglais seul
     } else {
       // Traduction pas encore arrivée : on montre l'original en attendant.
       main.textContent = `${caption.src} `;
@@ -215,6 +217,7 @@
     }
     caption.src = msg.src;
     caption.dst = msg.dst;
+    caption.final = msg.final;
     renderCaption(caption);
     if (followLive) scrollToLive();
   }

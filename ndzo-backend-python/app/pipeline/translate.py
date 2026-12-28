@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,16 @@ import httpx
 from app.pipeline.base import PipelineError
 
 log = logging.getLogger(__name__)
+
+# Fin de phrase suivie d'une majuscule ou d'un chiffre, sauf après un titre.
+_SENTENCE_END = re.compile(
+    r"(?<!\bMr\.)(?<!\bMs\.)(?<!\bDr\.)(?<!\bSt\.)(?<!\bMrs\.)(?<!\bProf\.)"
+    r"(?<=[.!?])\s+(?=[A-Z0-9\"'])"
+)
+
+
+def split_sentences(text: str) -> list[str]:
+    return [s for s in _SENTENCE_END.split(text.strip()) if s]
 
 
 class LocalOpusTranslator:
@@ -60,10 +71,18 @@ class LocalOpusTranslator:
 
     def _run(self, text: str) -> str:
         self._load()
-        tokens = self._sp_src.encode(text, out_type=str) + ["</s>"]
-        results = self._translator.translate_batch([tokens], beam_size=self.beam_size)
-        pieces = [t for t in results[0].hypotheses[0] if t != "</s>"]
-        return str(self._sp_tgt.decode(pieces)).strip()
+        # Opus-MT est entraîné phrase par phrase : avec plusieurs phrases d'un
+        # coup, il lui arrive d'en oublier une.
+        batch = [
+            self._sp_src.encode(sentence, out_type=str) + ["</s>"]
+            for sentence in split_sentences(text)
+        ]
+        results = self._translator.translate_batch(batch, beam_size=self.beam_size)
+        sentences = [
+            str(self._sp_tgt.decode([t for t in r.hypotheses[0] if t != "</s>"])).strip()
+            for r in results
+        ]
+        return " ".join(sentences)
 
     async def translate(self, text: str, src: str, dst: str) -> str:
         if not self.supports(src, dst):
