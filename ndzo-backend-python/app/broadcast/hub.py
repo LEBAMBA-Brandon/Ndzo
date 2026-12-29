@@ -157,6 +157,9 @@ class Room:
         self.history.pop(caption_id, None)
         self._publish(json.dumps({"v": PROTOCOL_VERSION, "type": "delete", "id": caption_id}))
 
+    def is_deleted(self, caption_id: int) -> bool:
+        return caption_id in self._deleted
+
     def clear(self) -> None:
         """Vide les écrans (ex. entre deux intervenants). Les phrases encore
         en cours de traduction ne doivent pas réapparaître ensuite."""

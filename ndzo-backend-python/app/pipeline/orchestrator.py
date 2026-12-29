@@ -9,6 +9,7 @@ from app.config import Settings, settings
 from app.pipeline.asr import ApiTranscriber, LocalWhisperTranscriber
 from app.pipeline.base import PipelineError, Synthesizer, Transcriber, Translator
 from app.pipeline.fakes import FakeSynthesizer, FakeTranscriber, FakeTranslator, NoSynthesizer
+from app.pipeline.sentences import join_text
 from app.pipeline.translate import DeepLTranslator, LocalOpusTranslator
 from app.pipeline.vad import Segmenter
 from app.schemas.messages import error_message, transcript_message, translation_message
@@ -79,35 +80,41 @@ class Pipeline:
         await self.asr.warmup()
         await self.translator.warmup()
 
-    async def preview(self, segment: bytes, src: str, dst: str) -> tuple[str, str] | None:
+    async def preview(
+        self, segment: bytes, src: str, dst: str, start: str = ""
+    ) -> tuple[str, str] | None:
         """Texte provisoire d'une phrase en cours et sa traduction. Rend None
         en cas d'échec : la phrase complète sera de toute façon recalculée."""
         try:
             text = stable_text(await self.asr.transcribe(segment, src, partial=True))
             if is_hallucination(text):
                 return None
+            text = join_text(start, text)
             return text, await self.translator.translate(text, src, dst)
         except PipelineError:
             return None
 
     async def process(
-        self, segment: bytes, src: str, dst: str
+        self, segment: bytes, src: str, dst: str, start: str = ""
     ) -> AsyncIterator[dict[str, Any] | bytes]:
         """Traite UNE phrase. Une panne de moteur produit un message d'erreur
-        au lieu de couper la session : la phrase suivante pourra réussir."""
+        au lieu de couper la session : la phrase suivante pourra réussir.
+
+        start : début de la phrase, si l'orateur a marqué une pause au milieu."""
         try:
             text = await self.asr.transcribe(segment, src)
             if is_hallucination(text):
                 if text:
                     log.info("Phrase ignorée (probable faux déclenchement) : %r", text)
                 return
+            text = join_text(start, text)
             yield transcript_message(text, final=True)
             translated = await self.translator.translate(text, src, dst)
             yield translation_message(translated, final=True)
             async for chunk in self.tts.synthesize(translated, dst):
                 yield chunk
         except PipelineError as exc:
-            log.info("Phrase non diffusée (%s) : %s", exc.code, exc)
+            log.warning("Phrase non diffusée (%s) : %s", exc.code, exc)
             yield error_message(exc.code)
 
 
