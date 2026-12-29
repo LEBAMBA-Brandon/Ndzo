@@ -4,7 +4,7 @@ from app.pipeline.vad import frame_rms
 
 
 class FakeTranscriber:
-    async def transcribe(self, pcm: bytes, lang: str) -> str:
+    async def transcribe(self, pcm: bytes, lang: str, partial: bool = False) -> str:
         return f"(test) volume {frame_rms(pcm)}"
 
     async def warmup(self) -> None:

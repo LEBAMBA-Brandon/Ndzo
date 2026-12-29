@@ -14,7 +14,7 @@ def test_pending_sentences_are_merged_up_to_the_limit() -> None:
         backlog.close()
         batches = []
         while (item := await backlog.take()) is not None:
-            batches.append(item[0])
+            batches.append(item.audio)
         return batches
 
     batches = asyncio.run(scenario())
@@ -29,7 +29,7 @@ def test_oldest_sentence_is_dropped_when_full() -> None:
         dropped = [backlog.put(s) for s in (b"a", b"b", b"c")]
         item = await backlog.take()
         assert item is not None
-        return dropped, item[0]
+        return dropped, item.audio
 
     assert asyncio.run(scenario()) == ([False, False, True], b"bc")
 
@@ -42,7 +42,7 @@ def test_take_waits_for_a_sentence() -> None:
         backlog.put(b"a")
         item = await asyncio.wait_for(waiting, timeout=1)
         assert item is not None
-        return item[0]
+        return item.audio
 
     assert asyncio.run(scenario()) == b"a"
 
@@ -53,4 +53,25 @@ def test_split_sentences_keeps_titles_and_numbers() -> None:
         "Thank you, Mr. Obame.",
         "It grew by 3.5 percent!",
         "Are you ready? yes.",
+    ]
+
+
+def test_preview_waits_for_finished_sentences() -> None:
+    async def scenario() -> list[tuple[bytes, bool]]:
+        backlog = Backlog(max_pending=6)
+        backlog.put(b"a" * SECOND)
+        backlog.offer_preview(b"b" * SECOND)
+        jobs = [await backlog.take(), await backlog.take()]
+        backlog.offer_preview(b"b" * (SECOND + 100))  # presque rien de nouveau
+        backlog.offer_preview(b"b" * 2 * SECOND)
+        backlog.put(b"b" * 3 * SECOND)  # phrase finie : l'aperçu est abandonné
+        jobs.append(await backlog.take())
+        backlog.close()
+        assert await backlog.take() is None
+        return [(j.audio, j.final) for j in jobs if j is not None]
+
+    assert asyncio.run(scenario()) == [
+        (b"a" * SECOND, True),
+        (b"b" * SECOND, False),
+        (b"b" * 3 * SECOND, True),
     ]

@@ -16,6 +16,8 @@ from collections import deque
 SAMPLE_RATE = 16000
 BYTES_PER_SAMPLE = 2
 
+PREVIEW_MIN_MS = 800  # parole minimale avant un premier aperçu
+PREVIEW_MAX_PAUSE_MS = 200  # au-delà, la phrase se termine : on attend sa fin
 NOISE_WINDOW_MS = 10_000  # durée observée pour estimer le bruit de fond
 NOISE_WARMUP_MS = 3_000  # avant, trop peu de recul : seuil fixe
 NOISE_PERCENTILE = 0.1  # même un orateur rapide laisse 10 % de creux
@@ -67,6 +69,15 @@ class Segmenter:
             if segment is not None:
                 segments.append(segment)
         return segments
+
+    def current(self) -> bytes | None:
+        """Phrase en cours, pour l'aperçu en direct. None s'il est trop tôt ou
+        si l'orateur vient de s'arrêter."""
+        if self._speech_frames * self.frame_ms < PREVIEW_MIN_MS:
+            return None
+        if self._trailing_silence * self.frame_ms > PREVIEW_MAX_PAUSE_MS:
+            return None
+        return bytes(self._segment)
 
     def flush(self) -> bytes | None:
         """Rend la phrase en cours, à appeler quand le flux s'arrête."""

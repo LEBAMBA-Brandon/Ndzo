@@ -43,6 +43,14 @@ def is_hallucination(text: str) -> bool:
     return normalized in HALLUCINATIONS
 
 
+def stable_text(text: str) -> str:
+    """Aperçu sans son dernier mot : coupé en plein milieu, il est souvent faux."""
+    words = text.split()
+    if len(words) > 2:
+        words = words[:-1]
+    return " ".join(words).rstrip(" .,;:!?-")
+
+
 class Pipeline:
     def __init__(
         self, asr: Transcriber, translator: Translator, tts: Synthesizer, config: Settings
@@ -71,6 +79,17 @@ class Pipeline:
         await self.asr.warmup()
         await self.translator.warmup()
 
+    async def preview(self, segment: bytes, src: str, dst: str) -> tuple[str, str] | None:
+        """Texte provisoire d'une phrase en cours et sa traduction. Rend None
+        en cas d'échec : la phrase complète sera de toute façon recalculée."""
+        try:
+            text = stable_text(await self.asr.transcribe(segment, src, partial=True))
+            if is_hallucination(text):
+                return None
+            return text, await self.translator.translate(text, src, dst)
+        except PipelineError:
+            return None
+
     async def process(
         self, segment: bytes, src: str, dst: str
     ) -> AsyncIterator[dict[str, Any] | bytes]:
@@ -88,6 +107,7 @@ class Pipeline:
             async for chunk in self.tts.synthesize(translated, dst):
                 yield chunk
         except PipelineError as exc:
+            log.info("Phrase non diffusée (%s) : %s", exc.code, exc)
             yield error_message(exc.code)
 
 
@@ -109,6 +129,8 @@ def build_pipeline(config: Settings = settings) -> Pipeline:
             compute_type=config.asr_compute_type,
             cpu_threads=config.asr_cpu_threads,
             beam_size=config.asr_beam_size,
+            min_confidence=config.asr_min_confidence,
+            preview_model=config.asr_preview_model if config.partial_captions else "",
         )
     elif config.asr_engine == "api":
         asr = ApiTranscriber(

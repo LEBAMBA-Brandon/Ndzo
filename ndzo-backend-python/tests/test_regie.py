@@ -8,7 +8,7 @@ from app.api import broadcast
 from app.broadcast.hub import Room
 from app.main import app
 from app.pipeline.base import PipelineError
-from app.pipeline.orchestrator import is_hallucination
+from app.pipeline.orchestrator import is_hallucination, stable_text
 from tests.audio import chunks, silence, tone
 from tests.sockets import open_ws
 
@@ -134,3 +134,48 @@ def test_hallucinations_are_ignored(text: str) -> None:
 @pytest.mark.parametrize("text", ["Thank you all for coming.", "So we start now.", "2027"])
 def test_real_sentences_are_kept(text: str) -> None:
     assert not is_hallucination(text)
+
+
+def test_text_is_shown_while_the_speaker_talks(client: TestClient) -> None:
+    with (
+        open_ws(client, "/ws/listen/ndzo") as phone,
+        client.websocket_connect("/ws/source") as src,
+    ):
+        src.send_json({"v": 1, "type": "start", "key": "test-source-key", "room": "ndzo"})
+        for chunk in chunks(tone(2.0)):
+            src.send_bytes(chunk)
+        preview = _until(phone, "caption")  # reçu avant la fin de la phrase
+        assert preview["final"] is False and preview["dst"]
+        for chunk in chunks(silence(1.0)):
+            src.send_bytes(chunk)
+        final = _until(phone, "caption")
+        while not final["final"]:
+            final = _until(phone, "caption")
+        assert final["id"] == preview["id"]
+
+
+def test_preview_is_removed_when_the_sentence_is_not_understood(
+    client: TestClient, room: Room, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def transcribe(pcm: bytes, lang: str, partial: bool = False) -> str:
+        if not partial:
+            raise PipelineError("not_understood")
+        return "one two three"
+
+    monkeypatch.setattr(broadcast.pipeline.asr, "transcribe", transcribe)
+    with (
+        open_ws(client, "/ws/listen/ndzo") as phone,
+        client.websocket_connect("/ws/source") as src,
+    ):
+        src.send_json({"v": 1, "type": "start", "key": "test-source-key", "room": "ndzo"})
+        _speak(src)
+        preview = _until(phone, "caption")
+        assert preview["src"] == "one two"
+        assert _until(phone, "delete")["id"] == preview["id"]
+    assert room.errors == {"not_understood": 1}
+    assert not room.history
+
+
+def test_stable_text_drops_the_unfinished_word() -> None:
+    assert stable_text("Good morning, ladies and gent.") == "Good morning, ladies and"
+    assert stable_text("Hello.") == "Hello"

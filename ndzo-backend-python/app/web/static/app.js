@@ -128,13 +128,17 @@
 
   function renderCaption(caption) {
     const el = caption.el;
+    // Phrase en cours : texte provisoire, remplacé au fil de la parole.
+    const partial = !caption.final && Boolean(caption.dst);
+    el.classList.toggle("partial", partial);
+    el.setAttribute("aria-busy", String(partial)); // lu une fois terminé
     el.replaceChildren();
     const main = document.createElement("span");
     main.className = "main";
     // textContent uniquement : aucun texte reçu n'est interprété comme du HTML.
     const wanted = lang === dstLang ? caption.dst : caption.src;
     if (wanted) {
-      main.textContent = wanted;
+      main.textContent = partial ? `${wanted}…` : wanted;
     } else if (caption.final) {
       main.textContent = caption.src; // traduction en échec : anglais seul
     } else {
@@ -149,7 +153,7 @@
     if (screenMode && caption.dst) {
       const secondary = document.createElement("span");
       secondary.className = "secondary";
-      secondary.textContent = caption.src;
+      secondary.textContent = partial ? `${caption.src}…` : caption.src;
       el.append(secondary);
     }
   }
