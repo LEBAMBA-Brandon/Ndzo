@@ -5,10 +5,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api import broadcast
+from app.broadcast.backlog import Job
 from app.broadcast.hub import Room
+from app.broadcast.writer import CaptionWriter, Sentence, Start
 from app.main import app
 from app.pipeline.base import PipelineError
-from app.pipeline.sentences import is_unfinished, join_text
+from app.pipeline.sentences import is_unfinished, join_text, split_tail
 from tests.audio import chunks, silence, tone
 from tests.sockets import open_ws
 
@@ -18,8 +20,8 @@ def test_unfinished(text: str) -> None:
     assert is_unfinished(text)
 
 
-@pytest.mark.parametrize("text", ["That is all.", "Really?", "", "word " * 40])
-def test_finished_or_too_long(text: str) -> None:
+@pytest.mark.parametrize("text", ["That is all.", "Really?", ""])
+def test_finished(text: str) -> None:
     assert not is_unfinished(text)
 
 
@@ -104,13 +106,43 @@ def test_start_is_kept_when_the_rest_is_not_understood(
     assert caption["src"] == "They ended up" and caption["final"] is True
 
 
-def test_removed_caption_does_not_come_back(
+LONG = "This is a complete sentence. " * 6
+
+
+def test_split_tail() -> None:
+    assert split_tail("It works. Tell me if you") == ("It works.", "Tell me if you")
+    assert split_tail("They ended up") == ("", "They ended up")
+
+
+def test_unfinished_end_of_a_long_caption_moves_to_the_next(
     client: TestClient, room: Room, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    last = broadcast.Sentence(1, "They ended up", "Ils ont fini", ended=100.0)
-    job = broadcast.Job(b"\0" * 32000, arrived=102.0, final=True)  # 1 s de silence
-    assert broadcast._to_complete(room, last, job) == last
-    late = broadcast.Job(b"\0" * 32000, arrived=110.0, final=True)
-    assert broadcast._to_complete(room, last, late) is None  # trop longue pause
+    _run(client, monkeypatch, [LONG + "Tell me if you", "want more."])
+    captions = [json.loads(m) for m in room.history.values()]
+    assert [c["src"] for c in captions] == [LONG.strip(), "Tell me if you want more."]
+    assert all(c["final"] and c["dst"] for c in captions)
+
+
+def test_long_caption_is_restored_when_the_rest_is_not_understood(
+    client: TestClient, room: Room, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _run(client, monkeypatch, [LONG + "Tell me if you", None])
+    (message,) = room.history.values()
+    assert json.loads(message)["src"] == LONG + "Tell me if you"
+
+
+def test_when_a_sentence_can_be_completed(room: Room) -> None:
+    writer = CaptionWriter(room, broadcast.pipeline, send=_ignore)
+    second = b"\0" * 32000
+    soon, late = Job(second, 102.0, final=True), Job(second, 110.0, final=True)
+    writer.last = Sentence(1, "They ended up", "Ils ont fini", ended=100.0)
+    assert writer.find_start(soon) == Start("They ended up")
+    assert writer.find_start(late) is None  # trop longue pause
     room.delete_caption(1)
-    assert broadcast._to_complete(room, last, job) is None
+    assert writer.find_start(soon) is None  # retirée par la régie
+    writer.last = Sentence(2, "word " * 40, "mot", ended=100.0)
+    assert writer.find_start(soon) is None  # une seule phrase, trop longue
+
+
+async def _ignore(message: str) -> None:
+    return None

@@ -97,6 +97,9 @@ class LocalWhisperTranscriber:
             beam_size=self.beam_size,
             vad_filter=False,  # le découpage est déjà fait par le Segmenter
             condition_on_previous_text=False,  # évite les boucles de répétition
+            # Inutiles ici, et ils font parfois dérailler Whisper sur un morceau
+            # coupé en pleine phrase : 6 s de discours devenaient « and ».
+            without_timestamps=True,
             # Un seul essai : par défaut, Whisper recommence jusqu'à 6 fois
             # quand il doute, soit 10 à 20 s de retard en direct.
             temperature=0.0,

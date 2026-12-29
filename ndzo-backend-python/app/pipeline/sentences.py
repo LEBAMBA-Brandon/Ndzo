@@ -5,7 +5,9 @@ perdent leur sens : « They ended up » / « being rich » devient « Ils ont fi
 / « être riches ». On les réunit donc avant de traduire.
 """
 
-MAX_OPEN_CHARS = 160  # au-delà, le sous-titre deviendrait trop long à lire
+from app.pipeline.translate import split_sentences
+
+MAX_OPEN_CHARS = 160  # au-delà, compléter donnerait un sous-titre trop long
 # Mots courants dont la majuscule ne vient que du début de morceau. Les autres
 # (noms propres, « I ») gardent la leur.
 _COMMON = frozenset(
@@ -19,9 +21,15 @@ _ELLIPSIS = ("...", "…")
 def is_unfinished(text: str) -> bool:
     """Vrai si la phrase semble attendre une suite."""
     text = text.strip()
-    if not text or len(text) > MAX_OPEN_CHARS:
+    if not text:
         return False
     return text.endswith(_ELLIPSIS) or text[-1] not in ".!?\"'"
+
+
+def split_tail(text: str) -> tuple[str, str]:
+    """Sépare les phrases terminées de la dernière, inachevée."""
+    *done, tail = split_sentences(text)
+    return " ".join(done), tail
 
 
 def join_text(start: str, rest: str) -> str:
