@@ -27,7 +27,11 @@ class Settings(BaseSettings):
     asr_model: str = "small.en"
     asr_compute_type: str = "int8"
     asr_cpu_threads: int = 0  # 0 = tous les cœurs de la machine
+    asr_preview_model: str = "base.en"  # aperçu en direct ; vide = asr_model
     asr_beam_size: int = 1
+    # Confiance minimale (0 = certain). Mesuré : anglais avec accent ou bruit
+    # au-dessus de -0,5 ; français pris pour de l'anglais, de -0,6 à -1,4.
+    asr_min_confidence: float = -0.8
 
     # Transcription par API compatible OpenAI (OpenAI, Groq, etc.).
     asr_api_url: str = "https://api.openai.com/v1/audio/transcriptions"
@@ -64,6 +68,7 @@ class Settings(BaseSettings):
     max_listeners: int = 1500  # tout le public peut sortir par la même IP
     listener_queue_size: int = 200  # au-delà, l'auditeur trop lent est déconnecté
     caption_history: int = 30  # sous-titres renvoyés à qui arrive en retard
+    partial_captions: bool = True  # affiche le texte pendant que l'orateur parle
     max_pending_segments: int = 6  # phrases en attente de calcul avant d'en jeter
     # Adresse publique de la page, utilisée pour le QR code.
     public_base_url: str = "http://localhost:8000"

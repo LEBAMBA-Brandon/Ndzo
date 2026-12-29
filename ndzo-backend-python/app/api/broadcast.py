@@ -19,9 +19,10 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field, ValidationError
 
 from app.api.ws import pipeline
-from app.broadcast.backlog import Backlog
+from app.broadcast.backlog import Backlog, Job
 from app.broadcast.hub import CLOSE, Hub, Listener, Room
 from app.config import settings
+from app.pipeline.vad import Segmenter
 from app.schemas.messages import PROTOCOL_VERSION, error_message
 
 log = logging.getLogger(__name__)
@@ -100,34 +101,56 @@ async def _safe_send(ws: WebSocket, text: str) -> None:
 
 
 async def _process_segments(ws: WebSocket, room: Room, backlog: Backlog) -> None:
-    while (item := await backlog.take()) is not None:
-        segment, arrived = item
-        if room.paused:
-            continue  # régie en pause : on ne transcrit même pas
-        caption_id: int | None = None
-        src_text = ""
-        async for out in pipeline.process(segment, room.src_lang, room.dst_lang):
-            if isinstance(out, bytes):
-                continue  # pas de voix en diffusion : sous-titres seulement
-            if room.paused and caption_id is None:
-                break  # pause demandée avant l'affichage de cette phrase
-            message: str | None = None
-            if out["type"] == "transcript":
+    # Sous-titre provisoire de la phrase en cours. La phrase terminée reprend le
+    # même id : les écrans remplacent le texte sur place.
+    preview_id: int | None = None
+    while (job := await backlog.take()) is not None:
+        if not job.final:
+            if room.paused:
+                continue
+            preview = await pipeline.preview(job.audio, room.src_lang, room.dst_lang)
+            if preview is not None and not room.paused:
+                if preview_id is None:
+                    preview_id = room.new_caption_id()
+                room.publish_caption(preview_id, *preview, final=False)
+            continue
+        published = not room.paused and await _publish_sentence(ws, room, job, preview_id)
+        if preview_id is not None and not published:
+            room.delete_caption(preview_id)  # finalement incomprise ou en pause
+        preview_id = None
+    if preview_id is not None:
+        room.delete_caption(preview_id)
+
+
+async def _publish_sentence(ws: WebSocket, room: Room, job: Job, preview_id: int | None) -> bool:
+    """Transcrit, traduit et diffuse une phrase terminée. Rend False si rien
+    n'a été affiché."""
+    caption_id = preview_id
+    src_text = ""
+    async for out in pipeline.process(job.audio, room.src_lang, room.dst_lang):
+        if isinstance(out, bytes):
+            continue  # pas de voix en diffusion : sous-titres seulement
+        if room.paused and not src_text:
+            break  # pause demandée avant l'affichage de cette phrase
+        message: str | None = None
+        if out["type"] == "transcript":
+            src_text = out["text"]
+            if caption_id is None:
                 caption_id = room.new_caption_id()
-                src_text = out["text"]
                 message = room.publish_caption(caption_id, src_text, None)
-            elif out["type"] == "translation" and caption_id is not None:
-                latency = int((time.monotonic() - arrived) * 1000)
-                message = room.publish_caption(caption_id, src_text, out["text"], latency)
-            elif out["type"] == "error":
-                log.warning("Salle %s : erreur moteur %s", room.name, out["code"])
-                room.record_error(out["code"])
-                if caption_id is not None:
-                    # Traduction en échec : l'anglais reste affiché tel quel.
-                    room.publish_caption(caption_id, src_text, None, final=True)
-                message = json.dumps(out)
-            if message is not None:
-                await _safe_send(ws, message)
+            # Sinon l'aperçu, déjà traduit, reste affiché jusqu'à la version finale.
+        elif out["type"] == "translation" and caption_id is not None:
+            latency = int((time.monotonic() - job.arrived) * 1000)
+            message = room.publish_caption(caption_id, src_text, out["text"], latency)
+        elif out["type"] == "error":
+            room.record_error(out["code"])
+            if caption_id is not None and src_text:
+                # Traduction en échec : l'anglais reste affiché tel quel.
+                room.publish_caption(caption_id, src_text, None, final=True)
+            message = json.dumps(out)
+        if message is not None:
+            await _safe_send(ws, message)
+    return bool(src_text)
 
 
 async def _receive_audio(ws: WebSocket, room: Room, generation: int, backlog: Backlog) -> None:
@@ -142,6 +165,7 @@ async def _receive_audio(ws: WebSocket, room: Room, generation: int, backlog: Ba
             await ws.close(code=1001)
             return
         if msg["type"] == "websocket.disconnect":
+            _finish_sentence(segmenter, backlog)
             return
         data = msg.get("bytes")
         if data is not None:
@@ -153,11 +177,18 @@ async def _receive_audio(ws: WebSocket, room: Room, generation: int, backlog: Ba
                     log.warning("Salle %s : retard, phrase abandonnée", room.name)
                     room.record_error("overloaded")
                     await _safe_send(ws, json.dumps(error_message("overloaded")))
+            if settings.partial_captions:
+                backlog.offer_preview(segmenter.current())
         elif msg.get("text") and _is_stop(msg["text"]):
-            last = segmenter.flush()
-            if last is not None:
-                backlog.put(last)
+            _finish_sentence(segmenter, backlog)
             return
+
+
+def _finish_sentence(segmenter: Segmenter, backlog: Backlog) -> None:
+    """Fin du flux ou coupure : la phrase commencée est quand même traitée."""
+    last = segmenter.flush()
+    if last is not None:
+        backlog.put(last)
 
 
 def _is_stop(text: str) -> bool:

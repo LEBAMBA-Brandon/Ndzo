@@ -15,7 +15,9 @@ class PipelineError(Exception):
 
 
 class Transcriber(Protocol):
-    async def transcribe(self, pcm: bytes, lang: str) -> str: ...
+    async def transcribe(self, pcm: bytes, lang: str, partial: bool = False) -> str:
+        """partial=True : phrase pas encore terminée, pour l'aperçu en direct."""
+        ...
 
     async def warmup(self) -> None: ...
 

@@ -8,6 +8,7 @@
   const KEY = "ndzo.regie.key";
   const ERROR_LABELS = {
     overloaded: "serveur en retard",
+    not_understood: "phrase ignorée, pas comprise comme de l'anglais",
     asr_failed: "transcription en échec",
     mt_failed: "traduction en échec",
     asr_unavailable: "transcription indisponible",
@@ -180,7 +181,7 @@
     remove.setAttribute("aria-label", `Retirer la phrase : ${msg.src}`);
     remove.addEventListener("click", () => send({ type: "delete", id: msg.id }));
 
-    const delay = msg.latency_ms === undefined ? "" : `${(msg.latency_ms / 1000).toFixed(1)} s`;
+    const delay = !msg.final ? "en cours…" : msg.latency_ms === undefined ? "" : `${(msg.latency_ms / 1000).toFixed(1)} s`;
     li.replaceChildren(texts, textSpan("meta", delay), remove);
   }
 

@@ -49,7 +49,9 @@ def test_listener_rejects_unknown_room(client: TestClient) -> None:
             ws.receive_json()
 
 
-def test_one_source_many_listeners(client: TestClient) -> None:
+def test_one_source_many_listeners(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Sans aperçu en direct (testé dans test_regie.py), l'ordre est fixe.
+    monkeypatch.setattr(broadcast.settings, "partial_captions", False)
     with (
         open_ws(client, "/ws/listen/ndzo") as phone_a,
         open_ws(client, "/ws/listen/ndzo") as phone_b,
