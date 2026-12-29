@@ -20,7 +20,7 @@
     </span>
   </header>
 
-  <!-- Connexion : la clé est celle du programme de capture (SOURCE_KEY). -->
+  <!-- Connexion : la clé est SOURCE_KEY, dans le .env du serveur. -->
   <form class="panel login" id="login">
     <label for="key">Clé de régie</label>
     <div class="row">
@@ -32,6 +32,19 @@
 
   <main id="console" hidden>
     <div class="alert" id="alert" hidden></div>
+
+    <section class="panel" aria-label="Micro">
+      <h2>Son de l'orateur</h2>
+      <div class="row mic">
+        <button type="button" id="mic-toggle" class="primary">Démarrer le micro</button>
+        <label class="field">Entrée audio
+          <select id="mic-device"><option value="">Micro par défaut</option></select>
+        </label>
+        <label class="check"><input type="checkbox" id="mic-desk"> Le son vient d'une console</label>
+      </div>
+      <div class="level" aria-hidden="true"><div id="mic-level"></div></div>
+      <p class="hint" id="mic-info" role="status">Cliquez pour envoyer le son de cet appareil. La page doit rester ouverte.</p>
+    </section>
 
     <section class="stats" aria-label="État">
       <div class="stat"><span class="label">Son reçu</span><strong id="s-live">—</strong></div>
@@ -77,5 +90,6 @@
   </main>
 
   <script src="/static/regie.js"></script>
+  <script src="/static/micro.js"></script>
 </body>
 </html>
