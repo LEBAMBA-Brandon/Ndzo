@@ -38,7 +38,8 @@
   }
 
   function setControls(enabled) {
-    document.querySelectorAll("#console button").forEach((button) => {
+    // Le micro a sa propre connexion : il reste utilisable.
+    document.querySelectorAll("#console button:not(#mic-toggle)").forEach((button) => {
       button.disabled = !enabled;
     });
   }
@@ -143,7 +144,7 @@
     $("s-errors").title = errors.map(([code, n]) => `${ERROR_LABELS[code] || code} : ${n}`).join("\n");
 
     if (!s.live) {
-      showAlert("Aucun son reçu : vérifiez le programme de capture sur le PC de la salle.");
+      showAlert("Aucun son reçu : démarrez le micro ci-dessous, sur l'appareil relié à la console.");
     } else if (!paused && age !== null && age > 60) {
       showAlert("Aucune phrase depuis plus d'une minute. Si l'orateur parle, vérifiez le micro et la console.");
     } else {

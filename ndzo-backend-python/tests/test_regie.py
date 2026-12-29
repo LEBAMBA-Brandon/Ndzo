@@ -121,6 +121,9 @@ def test_clear_prevents_pending_caption_from_coming_back(room: Room) -> None:
 def test_regie_page(client: TestClient) -> None:
     assert "Régie" in client.get("/regie/ndzo").text
     assert client.get("/regie/inconnue").status_code == 404
+    # Scripts du micro : sans eux, le bouton « Démarrer le micro » ne fait rien.
+    assert client.get("/static/micro.js").status_code == 200
+    assert client.get("/static/micro-worklet.js").status_code == 200
 
 
 @pytest.mark.parametrize("text", ["", "...", "Thanks for watching!", "(applause)", "You"])

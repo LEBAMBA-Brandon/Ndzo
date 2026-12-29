@@ -161,3 +161,67 @@ input {
   font-size: 0.8rem;
   white-space: nowrap;
 }
+
+.mic {
+  align-items: center;
+}
+
+.mic .field {
+  display: flex;
+  flex: 1 1 260px;
+  align-items: center;
+  gap: 10px;
+}
+
+.mic select {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--muted);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.mic .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.mic .check input {
+  flex: none;
+  width: 20px;
+  min-height: 20px;
+}
+
+.level {
+  height: 10px;
+  margin-top: 14px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--bg);
+}
+
+.level div {
+  width: 0;
+  height: 100%;
+  background: var(--primary);
+  transition: width 100ms linear;
+}
+
+.level .high {
+  background: var(--danger); /* son saturé */
+}
+
+.hint {
+  margin: 10px 0 0;
+  color: var(--muted);
+}
+
+.hint.bad {
+  color: var(--danger);
+}
