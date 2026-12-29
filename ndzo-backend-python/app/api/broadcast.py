@@ -11,8 +11,7 @@ import asyncio
 import hmac
 import json
 import logging
-import time
-from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
@@ -20,18 +19,15 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field, ValidationError
 
 from app.api.ws import pipeline
-from app.broadcast.backlog import Backlog, Job
+from app.broadcast.backlog import Backlog
 from app.broadcast.hub import CLOSE, Hub, Listener, Room
+from app.broadcast.writer import CaptionWriter
 from app.config import settings
-from app.pipeline.sentences import is_unfinished
-from app.pipeline.vad import BYTES_PER_SAMPLE, SAMPLE_RATE, Segmenter
+from app.pipeline.vad import Segmenter
 from app.schemas.messages import PROTOCOL_VERSION, error_message
 
 log = logging.getLogger(__name__)
 router = APIRouter()
-
-# Silence au-delà duquel une phrase inachevée n'est plus complétée.
-MAX_PAUSE_SECONDS = 3.0
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "web" / "static"
 
@@ -105,106 +101,6 @@ async def _safe_send(ws: WebSocket, text: str) -> None:
         pass
 
 
-@dataclass(frozen=True)
-class Sentence:
-    """Dernière phrase affichée, à compléter si l'orateur ne l'a pas finie."""
-
-    id: int
-    src: str
-    dst: str | None
-    ended: float  # heure de fin de la parole
-
-
-def _to_complete(room: Room, last: Sentence | None, job: Job) -> Sentence | None:
-    """La phrase que ce nouvel audio continue, s'il y en a une."""
-    if last is None or not is_unfinished(last.src) or room.is_deleted(last.id):
-        return None
-    began = job.arrived - len(job.audio) / (SAMPLE_RATE * BYTES_PER_SAMPLE)
-    return last if began - last.ended < MAX_PAUSE_SECONDS else None
-
-
-async def _process_segments(ws: WebSocket, room: Room, backlog: Backlog) -> None:
-    last: Sentence | None = None
-    # Sous-titre provisoire de la phrase en cours. La phrase terminée reprend le
-    # même id : les écrans remplacent le texte sur place.
-    preview_id: int | None = None
-
-    def withdraw_preview() -> None:
-        """La suite n'a rien donné : on retire l'aperçu, ou on remet le début
-        de phrase déjà affiché."""
-        if preview_id is None:
-            return
-        if last is not None and last.id == preview_id:
-            room.publish_caption(last.id, last.src, last.dst, final=True)
-        else:
-            room.delete_caption(preview_id)
-
-    while (job := await backlog.take()) is not None:
-        start = _to_complete(room, last, job)
-        if not job.final:
-            if room.paused:
-                continue
-            preview = await pipeline.preview(
-                job.audio, room.src_lang, room.dst_lang, start.src if start else ""
-            )
-            if preview is not None and not room.paused:
-                if preview_id is None:
-                    preview_id = start.id if start else room.new_caption_id()
-                room.publish_caption(preview_id, *preview, final=False)
-            continue
-        # L'aperçu a déjà choisi : compléter la phrase d'avant, ou en ouvrir une.
-        if preview_id is not None and (start is None or start.id != preview_id):
-            start = last if last is not None and last.id == preview_id else None
-        sentence = None
-        if not room.paused:
-            caption_id = start.id if start else preview_id
-            sentence = await _publish_sentence(ws, room, job, caption_id, start)
-        if sentence is None:
-            withdraw_preview()
-        else:
-            last = sentence
-        preview_id = None
-    withdraw_preview()
-
-
-async def _publish_sentence(
-    ws: WebSocket, room: Room, job: Job, caption_id: int | None, start: Sentence | None
-) -> Sentence | None:
-    """Transcrit, traduit et diffuse une phrase terminée, à la suite de `start`
-    si l'orateur ne l'avait pas finie. Rend None si rien n'a été affiché."""
-    src_text = ""
-    dst_text: str | None = None
-    async for out in pipeline.process(
-        job.audio, room.src_lang, room.dst_lang, start.src if start else ""
-    ):
-        if isinstance(out, bytes):
-            continue  # pas de voix en diffusion : sous-titres seulement
-        if room.paused and not src_text:
-            break  # pause demandée avant l'affichage de cette phrase
-        message: str | None = None
-        if out["type"] == "transcript":
-            src_text = out["text"]
-            if caption_id is None:
-                caption_id = room.new_caption_id()
-                message = room.publish_caption(caption_id, src_text, None)
-            # Sinon le texte déjà traduit reste affiché jusqu'à la version finale.
-        elif out["type"] == "translation" and caption_id is not None:
-            dst_text = out["text"]
-            latency = int((time.monotonic() - job.arrived) * 1000)
-            message = room.publish_caption(caption_id, src_text, dst_text, latency)
-        elif out["type"] == "error":
-            room.record_error(out["code"])
-            if caption_id is not None and src_text:
-                # Traduction en échec : l'anglais reste affiché tel quel.
-                room.publish_caption(caption_id, src_text, None, final=True)
-            message = json.dumps(out)
-        if message is not None:
-            await _safe_send(ws, message)
-    if caption_id is None or not src_text:
-        return None
-    return Sentence(caption_id, src_text, dst_text, job.arrived)
-
-
 async def _receive_audio(ws: WebSocket, room: Room, generation: int, backlog: Backlog) -> None:
     segmenter = pipeline.new_segmenter()
     while True:
@@ -271,7 +167,8 @@ async def source(ws: WebSocket) -> None:
     # Réception et calcul séparés : on continue de lire l'audio pendant que
     # Whisper travaille, sinon la connexion se bloquerait.
     backlog = Backlog(settings.max_pending_segments)
-    worker = asyncio.create_task(_process_segments(ws, room, backlog))
+    writer = CaptionWriter(room, pipeline, partial(_safe_send, ws))
+    worker = asyncio.create_task(writer.run(backlog))
     try:
         await _receive_audio(ws, room, generation, backlog)
     except WebSocketDisconnect:
